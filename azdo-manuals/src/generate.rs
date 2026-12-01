@@ -30,7 +30,7 @@ const BODY_DEPTH: usize = 3;
 const DROP_BODY_PROPERTIES: [&str; 2] = ["_links", "url"];
 const HTTP_METHODS: [&str; 7] = ["get", "put", "post", "delete", "options", "head", "patch"];
 /// Formats JSON Schema knows; the specs also use free text such as "array (string)".
-const SCHEMA_FORMATS: [&str; 9] = [
+pub(crate) const SCHEMA_FORMATS: [&str; 9] = [
     "int32",
     "int64",
     "date-time",
@@ -120,7 +120,7 @@ fn iter_operations(spec: &Value) -> Vec<Operation<'_>> {
     out
 }
 
-fn resolve_ref<'a>(spec: &'a Value, reference: &str) -> Result<(String, &'a Value)> {
+pub(crate) fn resolve_ref<'a>(spec: &'a Value, reference: &str) -> Result<(String, &'a Value)> {
     let Some(rest) = reference.strip_prefix("#/") else {
         return err(format!("external $ref not supported: {reference}"));
     };
@@ -742,7 +742,8 @@ fn build_tool(
     } else if accept.starts_with("text/") {
         json!({"type": "string"})
     } else {
-        json!({"type": "object"})
+        let replaced = conf.answer_overrides.get(area).and_then(|m| m.get(op_id));
+        crate::outline::answer(spec, op, replaced)?
     };
     tool.insert("outputs".into(), outputs);
     tool.insert("tool_call_template".into(), Value::Object(template));
@@ -1089,7 +1090,8 @@ pub fn minimal_scopes(scopes: &BTreeSet<String>) -> Vec<String> {
 
 /// Every operationId the configuration names must exist in its area, so a typo cannot silently drop a tool.
 /// Areas without a spec are skipped, and so are names of client-library operations (`<Resource>.<Method>`) when the
-/// live routes were not read. A body override must name an operation that takes a body.
+/// live routes were not read. A body override must name an operation that takes a body; an answer override must
+/// resolve in that operation's spec.
 fn check_config_names(specs: &Specs, extra: &Extra, conf: &Config) -> Result<()> {
     for (setting, area, op_id) in conf.named_operations() {
         let files: Vec<&Value> = specs
@@ -1130,6 +1132,12 @@ fn check_config_names(specs: &Specs, extra: &Extra, conf: &Config) -> Result<()>
                     "config body_overrides names {area}/{op_id}, which takes no body"
                 ));
             }
+        }
+        if setting == "answer_overrides" {
+            let schema = &conf.answer_overrides[area][op_id];
+            crate::outline::outline(spec, schema, false).map_err(|e| {
+                GenerateError(format!("config answer_overrides {area}/{op_id}: {e}"))
+            })?;
         }
     }
     Ok(())

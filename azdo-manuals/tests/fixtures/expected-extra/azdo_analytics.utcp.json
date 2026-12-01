@@ -60,7 +60,25 @@
         ]
       },
       "outputs": {
-        "type": "object"
+        "type": "object",
+        "properties": {
+          "@odata.context": {
+            "type": "string"
+          },
+          "@odata.count": {
+            "type": "integer"
+          },
+          "@odata.nextLink": {
+            "type": "string"
+          },
+          "value": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "A row: the properties named in $select (listed in its description), or all of them."
+            }
+          }
+        }
       },
       "tool_call_template": {
         "call_template_type": "http",
@@ -133,7 +151,25 @@
         ]
       },
       "outputs": {
-        "type": "object"
+        "type": "object",
+        "properties": {
+          "@odata.context": {
+            "type": "string"
+          },
+          "@odata.count": {
+            "type": "integer"
+          },
+          "@odata.nextLink": {
+            "type": "string"
+          },
+          "value": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "A row: the properties named in $select (listed in its description), or all of them."
+            }
+          }
+        }
       },
       "tool_call_template": {
         "call_template_type": "http",

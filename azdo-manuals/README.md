@@ -211,9 +211,11 @@ health page (`azdo_core.get_service_status`), is sent no PAT.
   the service accepts. Fields the service refuses are left out, such as `keepForever` on a build (deprecated in favor
   of retention leases). Every `application/json-patch+json` body (work items, pull request statuses and properties,
   entitlements, ...) is a JSON Patch array, although the specs describe it as an object.
-- **Responses** pass through as Azure DevOps sends them; use `utcp call --fields` to keep only what you need. A few
-  responses can be large in a big organization (several MB for work item types or all project tags), and utcp
-  refuses responses over 10 MB.
+- **Responses** pass through as Azure DevOps sends them; use `utcp call --fields` to keep only what you need. Each
+  tool's output (`utcp schema <manual>.<tool>`) outlines the answer: its top-level fields with their types, and the
+  fields of its list one level down. A list answer is `{"count": n, "value": [...]}`, so `--fields value.name,value.id`
+  keeps just those. A few responses can be large in a big organization (several MB for work item types or all project
+  tags), and utcp refuses responses over 10 MB.
 - **PAT scopes:** an operation that lists several scopes accepts any one of them, so the report picks a small set
   that covers every tool, preferring read scopes, and a second set for a PAT that only reads. `generate` prints both
   side by side as the New Token page names them ("Code: Read, write, & manage" for all tools, "Code: Read" for reads).

@@ -1,6 +1,6 @@
 # azdo-manuals specification
 
-- **Version:** describes `azdo-manuals` 7.1.5 (REST API 7.1). Keep it in step with the code (see
+- **Version:** describes `azdo-manuals` 7.1.6 (REST API 7.1). Keep it in step with the code (see
   [`AGENTS.md`](../AGENTS.md), "Lockstep docs").
 - **Audience:** maintainers and agents changing the generator. Users start with the [README](../README.md) and the
   [operating guide](./operating.md).
@@ -133,6 +133,7 @@ in a manual nor in `excluded_areas`.
 | `required_params` | Parameters the spec calls optional but the service requires. |
 | `names` | Tool names set by hand, for clashes or names that say too little. |
 | `body_overrides` | Request body schemas replacing the spec's (`bodies::real()`). |
+| `answer_overrides` | Answer schemas replacing the spec's, per area and operation id, as the service sends them (not wrapped again; `$ref`s into the operation's spec), each with a comment saying where it comes from: `search_member_entitlements` (the service answers `{continuationToken, items, totalCount}`; the spec says a list, Go a bare list) and `get_build_log` (the spec describes the log file; Go reads the JSON form of the route as a `{count, value}` list of lines). `generate` refuses one that names an unknown operation or does not resolve. Section 6, Template and answer. |
 | `host_overrides` | Hosts replacing the spec's, per area (`profile` -> `vssps.dev.azure.com`; the spec's host refuses an organization's PAT). A test refuses an area no manual includes. |
 | `summaries` | Hand-written first sentences of tool descriptions, per area and operation id (`SUMMARIES`), each with a comment saying why: only where the operation's own first sentence tells an agent nothing (a developer comment, or a name-made sentence that leaves out what it acts on, such as "Get columns" for a team's taskboard). Section 6, Description. |
 | `notes` | Sentences added to the end of a tool description, per area and operation id (`NOTES`), kept when it is shortened: the words agents search for that Microsoft's text lacks (`get_connection_data`: "who am I, the current user, me"). |
@@ -166,11 +167,16 @@ like any spec operation (selection, names, URL, inputs, bodies, report, live che
    `routeValues["name"]`, `queryParams.Add("name", ...)`, `json.Marshal(args.X)` body, `additionalHeaders`, the GUID
    from `uuid.Parse` and `client.Client.Send(ctx, http.Method<X>, locationId, "<version>", ..., "<content type>",
    "<accept>", ...)`; argument types and `(required)`/`(optional)` from the `Args` struct; a list sent as one
-   comma-separated value (`listAsString`); a stream answer from `return resp.Body`. Models: structs with `json` tags
+   comma-separated value (`listAsString`); a stream answer from `return resp.Body`; the answer type from `var
+   responseValue <T>` and `UnmarshalBody` (as it is) or `UnmarshalCollectionBody` (inside the service's `{count,
+   value}` wrapper; into `responseValue.Value` of a `<Method>ResponseValue` struct when the method also returns the
+   continuation token header). Models: structs with `json` tags
    and string enums with their `<Name>Values`. Node: each `public async <method>(...)` with its JSDoc `@param` texts,
    `routeValues` and `queryValues` objects (keys are the names on the wire, `queryValues.x = ...` adds more, `x &&
    x.join(",")` is a list), `getVersioningData("<version>", "<area>", "<guid>")` and the call (`rest.get`, `create` =
-   POST, `update` = PATCH, `replace` = PUT, `del`, `uploadStream("<VERB>")`, `http.get` for a stream answer). A
+   POST, `update` = PATCH, `replace` = PUT, `del`, `uploadStream("<VERB>")`, `http.get` for a stream answer), the
+   answer type from the signature's `Promise<T>` (`PagedList<T>` is a list, `void` none) and
+   `formatResponse(res.result, ..., true)` for a wrapped one. A
    nested object in `queryValues` is sent flattened (`criteria.kind`), one level deep. Interfaces with their
    `extends` lists, and enums (names in camelCase, as the service takes them). Route values that a method fills with
    a fixed string (`action: "Branches"`) are written into the path.
@@ -206,7 +212,8 @@ like any spec operation (selection, names, URL, inputs, bodies, report, live che
    `Content-Type` comes from the library (`application/json-patch+json` and `application/octet-stream` get the same
    treatment as in the spec). `operationId` is `<Resource>.<Method>`, `x-ms-vss-method` the method name, the tag the
    resource name, and `x-azdo-manuals` records `source` (`go` or `node`), `client`, `guid`, `api-version` and how the
-   scopes were found.
+   scopes were found. The answer type becomes the `200` response (library types as `$ref`s, like the body), and
+   `x-azdo-manuals.wrapped` records whether the library reads it inside `{count, value}`.
 10. **Scopes.** The libraries name none. The operation takes the most common scope list of the spec's operations on
     the same GUID that read or write as it does (a GET reads); else that of the spec's operations in its area that
     read or write as it does; else none. The report lists the tools whose scopes were inferred
@@ -230,6 +237,9 @@ tool per entity set, in the manual `azdo_analytics`:
   next `$skiptoken`). Large sets (names with `Snapshot`, `Daily`, `ActivityResults`) say which date key to filter on;
   snapshot sets also say they are meant for aggregation (`$apply`), as the service warns (`VS403510`).
 - Scope `vso.analytics` ("Analytics: Read"), source `odata`, name `query_<entity_set>`.
+- Output: the OData envelope (`@odata.context`, `@odata.count`, `@odata.nextLink`, `value`), with rows described as
+  the properties named in `$select`. The row fields are not listed again in the output: `$select` lists them, and a
+  work item has dozens plus custom fields.
 - The Analytics REST routes the libraries describe (`analytics` route area) go into the same manual.
 
 ## 6. Building a tool
@@ -303,7 +313,30 @@ The body is the input `body` (`"body_field": "body"`), with the first `consumes`
 - `Accept` is `application/json` when the operation produces it, else its first produced type.
 - An operation whose produced types are all binary (as for uploads) gets `"response_type": "file"`; its output
   description says utcp saves the file and prints `{"type": "file", "path", "mime_type", "bytes", "filename"}`.
-  `text/*` answers have a string output; the rest an object.
+  `text/*` answers have a string output.
+- **Output (since 7.1.6; before, every JSON answer was `{"type": "object"}`):** an outline of the JSON answer
+  (`outline.rs`), so `utcp schema` shows the answer's fields and an agent can use `--fields` and `--where` on its first
+  call. The format is shared with utcp's OpenAPI importer and github-manuals:
+  - the answer's `type`; for an object, `properties` with each top-level field's `type` (plus `format` when it is
+    one JSON Schema knows, and `items.type` for a list);
+  - the answer's list, the one utcp's `--fields` and `--where` pick (a root list, else the `value`, `items`,
+    `results` or `data` list, else the only list of objects; several lists of objects: none), with
+    `items.properties`: each item field's `type` and `format`, one level;
+  - deeper objects are `{"type": "object"}`; enums are `string`; `$ref` and `allOf` are resolved (own fields win);
+    read-only fields, `_links` and `url` are kept (they are in the answer).
+  - **Source:** the operation's first 2xx response with a schema (`200`, else `201`, ...); `answer_overrides`
+    replaces it. A client-library operation's answer is the library's return type (section 5a).
+  - **Lists on the wire:** Azure DevOps sends a list as `{"count": n, "value": [...]}` and a dictionary as
+    `{"count": n, "value": {...}}`; the specs describe only the list (`"type": "array"`) or dictionary
+    (`additionalProperties`). Such an answer is outlined wrapped: `{count, value}` with the list's items. The
+    evidence is the client libraries, which read every such answer through the wrapper and every other answer as it
+    is: of the 266 spec list answers whose operation Go has by method name, 265 are read with
+    `UnmarshalCollectionBody`, and all 453 Node methods returning a list, `PagedList` or dictionary call
+    `formatResponse(..., true)`; the exception (`search_member_entitlements`) is an `answer_overrides` entry. A
+    client-library operation says itself whether its answer is wrapped (`x-azdo-manuals.wrapped`).
+  - **Unknown:** no 2xx schema, an object without fields, or a file's bytes (`"format": "Stream"`,
+    `"StreamContent"`) on a tool that asks for JSON keep `{"type": "object"}`.
+  - **Size:** most outlines are a few hundred bytes (the largest about 2 KB); they add about a quarter to the manuals.
 - **Auth:** only operations whose path contains `{organization}` get
   `{"auth_type": "basic", "username": "pat", "password": "${AZURE_DEVOPS_EXT_PAT}"}`. The one operation outside any
   organization (`status.dev.azure.com`, the public service health) gets none: it would answer 401 to an
@@ -637,6 +670,14 @@ in [`AGENTS.md`](../AGENTS.md).
 - **Analytics from `$metadata`, v4.0-preview, project root:** Analytics is OData, so it has no Swagger; its
   `$metadata` is the standard self-description. v4.0-preview has the test and pipeline entity sets the skills need;
   v2.0 has only work tracking. Querying a project's root needs less permission than the organization's.
+- **Answer outlines, one level (7.1.6):** an agent can only use `--fields` on its first call when it sees the answer's
+  fields beforehand, in `utcp schema` (measured: `get_projects` answers in 0.6k tokens with `--fields`, 2.9k without).
+  The outline lists the fields an agent picks from (top level, and the answer's list one level down) and stops there:
+  the deeper objects would make outlines several times larger for fields an agent rarely needs at first, and
+  `--fields` with a dotted path still reaches them. Lists are outlined as the service sends them (`{count, value}`),
+  not as the specs describe them, because a `--fields value.name` must match the wire; the libraries, not a
+  hand-written list, show which answers are wrapped, and `answer_overrides` holds the few answers both get wrong,
+  each with its evidence.
 - **No XML or tar crate:** CSDL and GitHub's tarballs are simple and regular, and a new crate changes the Gentoo
   ebuild's crate list. `flate2` was already in the dependency tree (through `ureq`), so using it directly adds no
   crate.

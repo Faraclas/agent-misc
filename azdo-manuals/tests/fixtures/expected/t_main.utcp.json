@@ -66,7 +66,21 @@
         ]
       },
       "outputs": {
-        "type": "object"
+        "type": "object",
+        "properties": {
+          "_links": {
+            "type": "object"
+          },
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        }
       },
       "tool_call_template": {
         "call_template_type": "http",
@@ -189,7 +203,53 @@
         ]
       },
       "outputs": {
-        "type": "object"
+        "type": "object",
+        "properties": {
+          "_links": {
+            "type": "object"
+          },
+          "createdDate": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "owner": {
+            "type": "object"
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "owner": {
+                  "type": "object"
+                },
+                "weight": {
+                  "type": "number",
+                  "format": "double"
+                }
+              }
+            }
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
       },
       "tool_call_template": {
         "call_template_type": "http",
@@ -318,7 +378,33 @@
         "properties": {}
       },
       "outputs": {
-        "type": "object"
+        "type": "object",
+        "properties": {
+          "continuationToken": {
+            "type": "string"
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "threads": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "author": {
+                  "type": "object"
+                },
+                "id": {
+                  "type": "integer",
+                  "format": "int32"
+                }
+              }
+            }
+          }
+        }
       },
       "tool_call_template": {
         "call_template_type": "http",
@@ -371,7 +457,52 @@
         ]
       },
       "outputs": {
-        "type": "object"
+        "type": "object",
+        "properties": {
+          "count": {
+            "type": "integer"
+          },
+          "value": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "_links": {
+                  "type": "object"
+                },
+                "createdDate": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "id": {
+                  "type": "integer",
+                  "format": "int32"
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "owner": {
+                  "type": "object"
+                },
+                "parts": {
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  }
+                },
+                "tags": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
       },
       "tool_call_template": {
         "call_template_type": "http",
@@ -412,7 +543,15 @@
         ]
       },
       "outputs": {
-        "type": "object"
+        "type": "object",
+        "properties": {
+          "count": {
+            "type": "integer"
+          },
+          "value": {
+            "type": "object"
+          }
+        }
       },
       "tool_call_template": {
         "call_template_type": "http",
@@ -491,7 +630,44 @@
         ]
       },
       "outputs": {
-        "type": "object"
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "_links": {
+              "type": "object"
+            },
+            "createdDate": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "id": {
+              "type": "integer",
+              "format": "int32"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "owner": {
+              "type": "object"
+            },
+            "parts": {
+              "type": "array",
+              "items": {
+                "type": "object"
+              }
+            },
+            "tags": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        }
       },
       "tool_call_template": {
         "call_template_type": "http",

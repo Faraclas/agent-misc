@@ -126,6 +126,10 @@ pub struct Method {
     pub accept: String,
     /// The library returns the answer as a stream (a file or zip).
     pub binary_answer: bool,
+    /// The type of the JSON answer as the library reads it; `None` when it reads none (or a stream).
+    pub answer: Option<Ty>,
+    /// The library reads the answer through the service's `{"count", "value"}` wrapper (a list or dictionary).
+    pub answer_wrapped: bool,
 }
 
 /// A named type of a library.

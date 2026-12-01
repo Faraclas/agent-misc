@@ -4,6 +4,9 @@
 //! an optional `json.Marshal(...)` body and `additionalHeaders`, then calls `client.Client.Send(ctx,
 //! http.Method<X>, locationId, "<version>", ..., "<content type>", "<accept>", ...)` with `locationId` parsed from
 //! the route's GUID. Arguments are fields of a `<Method>Args` struct with `// (required)` or `// (optional)` comments.
+//! The answer is read into `var responseValue <T>` with `UnmarshalBody`, or with `UnmarshalCollectionBody` when the
+//! service wraps it as `{count, value}` (into `responseValue.Value` of a `<Method>ResponseValue` struct when the
+//! method also returns the continuation token header).
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -40,6 +43,11 @@ static MARSHAL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"json\.Marshal\(\*?args\.(\w+)\)").unwrap());
 static LIST_SOURCE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?:range \*args\.(\w+)|\(\*args\.(\w+)\)\[:\])").unwrap());
+/// How a method reads its answer: `UnmarshalCollectionBody` reads the service's `{count, value}` wrapper.
+static UNMARSHAL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"client\.Client\.Unmarshal(Collection)?Body\(resp, &?(\w+)(?:\.(\w+))?\)").unwrap()
+});
+static VAR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^\s*var (\w+) (\S+)$").unwrap());
 
 fn strip_preview(desc: &str) -> String {
     desc.trim_start_matches("[Preview API]").trim().to_string()
@@ -137,7 +145,8 @@ fn parse_models(
     }
 }
 
-/// The `<Method>Args` structs of one `client.go`: name -> fields (Go name, type, required, description).
+/// The structs of one `client.go` (`<Method>Args`, `<Method>ResponseValue`): name -> fields (Go name, type,
+/// required, description).
 fn parse_args(pkg: &str, text: &str) -> HashMap<String, Vec<(String, Ty, bool, String)>> {
     let lines: Vec<&str> = text.lines().collect();
     let mut out = HashMap::new();
@@ -145,7 +154,6 @@ fn parse_args(pkg: &str, text: &str) -> HashMap<String, Vec<(String, Ty, bool, S
         let Some(name) = line
             .strip_prefix("type ")
             .and_then(|l| l.strip_suffix(" struct {"))
-            .filter(|n| n.ends_with("Args"))
         else {
             continue;
         };
@@ -323,6 +331,27 @@ fn parse_client(
                 });
             }
         }
+        let binary_answer = body.contains("return resp.Body, err");
+        // `var responseValue T` then `Unmarshal[Collection]Body(resp, &responseValue)`; a list with a continuation
+        // token is read into `responseValue.Value` of a `<Method>ResponseValue` struct.
+        let (answer, answer_wrapped) = match UNMARSHAL.captures(body) {
+            Some(c) if !binary_answer => {
+                let declared = VAR
+                    .captures_iter(body)
+                    .find(|v| v[1] == c[2])
+                    .map(|v| v[2].to_string());
+                let ty = match (declared, c.get(3)) {
+                    (Some(t), None) => Some(go_type(&t, pkg)),
+                    (Some(t), Some(field)) => args_structs
+                        .get(t.trim_start_matches('*'))
+                        .and_then(|fields| fields.iter().find(|f| f.0 == field.as_str()))
+                        .map(|f| f.1.clone()),
+                    (None, _) => None,
+                };
+                (ty, c.get(1).is_some())
+            }
+            _ => (None, false),
+        };
         methods.push(Method {
             sdk: Sdk::Go,
             client: pkg.to_string(),
@@ -335,7 +364,9 @@ fn parse_client(
             route_constants,
             content_type: content,
             accept: unquote(send_args[8]),
-            binary_answer: body.contains("return resp.Body, err"),
+            binary_answer,
+            answer,
+            answer_wrapped,
         });
     }
 }

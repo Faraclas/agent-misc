@@ -38,6 +38,16 @@
           { "in": "path", "name": "organization", "required": true, "type": "string" },
           { "$ref": "#/parameters/api-Version" }
         ],
+        "responses": {
+          "200": { "description": "successful operation", "schema": { "type": "object", "properties": {
+            "continuationToken": { "type": "string" },
+            "labels": { "type": "array", "items": { "type": "string" } },
+            "threads": { "type": "array", "items": { "type": "object", "properties": {
+              "id": { "type": "integer", "format": "int32" },
+              "author": { "type": "object", "properties": { "name": { "type": "string" } } }
+            } } }
+          } } }
+        },
         "security": [{ "oauth2": ["vso.beta", "vso.beta_full"] }]
       }
     },
@@ -64,6 +74,10 @@
             "schema": { "type": "object", "properties": { "query": { "type": "string" } } } },
           { "$ref": "#/parameters/api-Version" }
         ],
+        "responses": {
+          "200": { "description": "successful operation",
+            "schema": { "type": "object", "additionalProperties": { "type": "string" } } }
+        },
         "security": [{ "oauth2": ["vso.beta"] }]
       }
     }

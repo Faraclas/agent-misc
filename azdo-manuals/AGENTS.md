@@ -12,7 +12,8 @@ Analytics service's OData `$metadata`. A standalone crate with its own `Cargo.to
 `utcp-rs` workspace.
 
 - `src/config.rs`: manual grouping and everything left out, with reasons. `src/bodies.rs`: bodies of the tested writes.
-- `src/generate.rs`: specs to manuals and report (no network).
+- `src/generate.rs`: specs to manuals and report (no network). `src/outline.rs`: each tool's `outputs`, an outline of
+  its JSON answer (lists as the service wraps them, `{count, value}`).
 - `src/archive.rs`: archive client, hash-verified cache, `pins` discovery. `pins.json` is embedded at build time.
 - `src/sdk.rs` (library model, pinned tarball download), `src/sdk_go.rs`, `src/sdk_node.rs` (parsers),
   `src/live.rs` (`resourceAreas` and route lists), `src/sdkops.rs` (the join: library methods to one-operation
@@ -39,8 +40,9 @@ Analytics service's OData `$metadata`. A standalone crate with its own `Cargo.to
    `generate` costs one request per pinned file not yet cached (46 files), plus one GitHub tarball per client library
    whose files are not cached. `pins` costs 3 plus 2 per area and continues where it stopped. Do not add code paths
    that list folders on every run.
-4. **Changing what is generated** (`src/config.rs`, `src/generate.rs`, `src/sdkops.rs`, the parsers,
-   `src/analytics.rs`): run the offline tests, rewrite the expected files with `UPDATE_EXPECTED=1 cargo test`, and
+4. **Changing what is generated** (`src/config.rs`, `src/generate.rs`, `src/outline.rs`, `src/sdkops.rs`, the
+   parsers, `src/analytics.rs`): run the offline tests, rewrite the expected files with
+   `UPDATE_EXPECTED=1 cargo test`, and
    review that diff before committing. Then regenerate the real manuals with the PAT and check them in utcp:
    `generate --stage`, `utcp diff 'azdo_*'` (what changes; spec tools must not change unless that was the point),
    `search-test --staged` (agents still find the tools; a failure is fixed in `summaries`/`notes` or reported to

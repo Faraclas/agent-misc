@@ -76,6 +76,14 @@ pub(crate) fn test_config() -> Config {
             &[("Subject Query_Query", "query_subjects".to_string())],
         )]),
         body_overrides: HashMap::new(),
+        // The service answers a bare list here, not `{count, value}`.
+        answer_overrides: nested(&[(
+            "alpha",
+            &[(
+                "Query_Run Query",
+                json!({"type": "array", "items": {"$ref": "#/definitions/WidgetInfo"}}),
+            )],
+        )]),
         host_overrides: HashMap::new(),
         route_areas: vec![],
         excluded_route_areas: vec![],
@@ -387,10 +395,142 @@ fn config_must_name_real_operations() {
         generate_err(&conf),
         "config body_overrides names alpha/Widgets_Get, which takes no body"
     );
+    let mut conf = test_config();
+    conf.answer_overrides = nested(&[("alpha", &[("Widgets_Gte", json!({"type": "object"}))])]);
+    assert_eq!(
+        generate_err(&conf),
+        "config answer_overrides names alpha/Widgets_Gte, which the specs do not have"
+    );
+    let mut conf = test_config();
+    conf.answer_overrides = nested(&[(
+        "alpha",
+        &[("Widgets_Get", json!({"$ref": "#/definitions/Nope"}))],
+    )]);
+    assert_eq!(
+        generate_err(&conf),
+        "config answer_overrides alpha/Widgets_Get: unresolvable $ref: #/definitions/Nope"
+    );
     // An area without a spec (gamma) is not checked: its spec may be missing at the pinned API version.
     let mut conf = test_config();
     conf.tested_writes = list_map(&[("gamma", &["Anything_Create"])]);
     run_generate_with(&conf);
+}
+
+#[test]
+fn answer_outlines() {
+    let (manuals, _) = run_generate();
+    let tools = tools_by_name(&manuals);
+    let out = |n: &str| tools[n]["outputs"].clone();
+    // WidgetInfo's fields, one level: allOf merged (its own `name` wins), the enum a string, a date with its format,
+    // a free-text format dropped, a list with its items' type, and nested objects not expanded.
+    let widget_fields = json!({
+        "_links": {"type": "object"},
+        "createdDate": {"type": "string", "format": "date-time"},
+        "id": {"type": "integer", "format": "int32"},
+        "kind": {"type": "string"},
+        "name": {"type": "string"},
+        "owner": {"type": "object"},
+        "parts": {"type": "array", "items": {"type": "object"}},
+        "tags": {"type": "array", "items": {"type": "string"}},
+    });
+    let widgets =
+        json!({"type": "array", "items": {"type": "object", "properties": widget_fields}});
+    // A list in the spec is `{count, value}` on the wire.
+    assert_eq!(
+        out("list_widgets"),
+        json!({"type": "object", "properties": {"count": {"type": "integer"}, "value": widgets}})
+    );
+    // An answer the service sends as a bare list (config answer_overrides): a root list, not wrapped again.
+    assert_eq!(out("run_query"), widgets);
+    // An object answer: its fields, and its only list of objects (parts) with the items' fields; the parts' owner,
+    // two levels down, stays an object.
+    let mut fields = widget_fields;
+    fields["parts"] = json!({"type": "array", "items": {"type": "object", "properties": {
+        "name": {"type": "string"},
+        "owner": {"type": "object"},
+        "weight": {"type": "number", "format": "double"},
+    }}});
+    assert_eq!(
+        out("get_widget_by_id"),
+        json!({"type": "object", "properties": fields})
+    );
+    // A 201 answer; read-only fields, `url` and `_links` are part of an answer.
+    assert_eq!(
+        out("create_widget"),
+        json!({"type": "object", "properties": {
+            "_links": {"type": "object"},
+            "id": {"type": "integer"},
+            "name": {"type": "string"},
+            "url": {"type": "string"},
+        }})
+    );
+    // The only list of objects is expanded; a list of strings is not the answer's list.
+    assert_eq!(
+        out("list_threads"),
+        json!({"type": "object", "properties": {
+            "continuationToken": {"type": "string"},
+            "labels": {"type": "array", "items": {"type": "string"}},
+            "threads": {"type": "array", "items": {"type": "object", "properties": {
+                "author": {"type": "object"},
+                "id": {"type": "integer", "format": "int32"},
+            }}},
+        }})
+    );
+    // A dictionary is wrapped too.
+    assert_eq!(
+        out("query_subjects"),
+        json!({"type": "object", "properties": {"count": {"type": "integer"}, "value": {"type": "object"}}})
+    );
+    // No answer schema: as before. File and text answers keep their outputs.
+    assert_eq!(out("get_thing_template"), json!({"type": "object"}));
+    assert_eq!(out("get_log"), json!({"type": "string"}));
+    assert!(out("get_zip")["description"]
+        .as_str()
+        .unwrap()
+        .starts_with("A file."));
+}
+
+#[test]
+fn answer_outline_rules() {
+    let spec = json!({"definitions": {
+        "Page": {"type": "object", "properties": {
+            "items": {"type": "array", "items": {"$ref": "#/definitions/Row"}},
+            "other": {"type": "array", "items": {"$ref": "#/definitions/Row"}},
+        }},
+        "Row": {"type": "object", "properties": {"id": {"type": "string", "format": "uuid"}}},
+    }});
+    let answer = |op: Value| crate::outline::answer(&spec, &op, None).unwrap();
+    let ok = |schema: Value| json!({"responses": {"200": {"description": "ok", "schema": schema}}});
+    // `items` is the list utcp picks among several lists of objects.
+    assert_eq!(
+        answer(ok(json!({"$ref": "#/definitions/Page"})))["properties"]["items"],
+        json!({"type": "array", "items": {"type": "object", "properties": {"id": {"type": "string", "format": "uuid"}}}})
+    );
+    assert_eq!(
+        answer(ok(json!({"$ref": "#/definitions/Page"})))["properties"]["other"],
+        json!({"type": "array", "items": {"type": "object"}})
+    );
+    // A client-library operation says whether its list is wrapped.
+    let mut bare = ok(json!({"type": "array", "items": {"type": "string"}}));
+    bare["x-azdo-manuals"] = json!({"wrapped": false});
+    assert_eq!(
+        answer(bare),
+        json!({"type": "array", "items": {"type": "string"}})
+    );
+    // A scalar answer, and a file's bytes described for a JSON tool (unknown).
+    assert_eq!(
+        answer(ok(json!({"type": "boolean"}))),
+        json!({"type": "boolean"})
+    );
+    assert_eq!(
+        answer(ok(json!({"type": "string", "format": "StreamContent"}))),
+        json!({"type": "object"})
+    );
+    // Only 2xx answers count.
+    assert_eq!(
+        answer(json!({"responses": {"404": {"schema": {"type": "string"}}}})),
+        json!({"type": "object"})
+    );
 }
 
 #[test]
@@ -1783,6 +1923,8 @@ fn utcp_stage_schema_dry_run_promote() {
         let schema: Value =
             serde_json::from_str(&run(&["schema", "--staged", &name], None)).unwrap();
         assert_eq!(schema["inputs"], tool["inputs"], "{name}");
+        // The answer outline reaches agents as generated.
+        assert_eq!(schema["outputs"], tool["outputs"], "{name}");
     }
     let out: Value = serde_json::from_str(&run(
         &[

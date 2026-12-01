@@ -46,7 +46,11 @@ export class AlphaApi extends basem.ClientApiBase {
                 let res: restm.IRestResponse<AlphaInterfaces.Gadget[]>;
                 res = await this.rest.get<AlphaInterfaces.Gadget[]>(url, options);
 
-                resolve(res.result);
+                let ret = this.formatResponse(res.result,
+                                              AlphaInterfaces.TypeInfo.Gadget,
+                                              true);
+
+                resolve(ret);
             }
             catch (err) {
                 reject(err);
@@ -98,7 +102,11 @@ export class AlphaApi extends basem.ClientApiBase {
                 let res: restm.IRestResponse<AlphaInterfaces.GadgetRevision[]>;
                 res = await this.rest.get<AlphaInterfaces.GadgetRevision[]>(url, options);
 
-                resolve(res.result);
+                let ret = this.formatResponse(res.result,
+                                              AlphaInterfaces.TypeInfo.GadgetRevision,
+                                              true);
+
+                resolve(ret);
             }
             catch (err) {
                 reject(err);
@@ -138,7 +146,11 @@ export class AlphaApi extends basem.ClientApiBase {
                 let res: restm.IRestResponse<string[]>;
                 res = await this.rest.get<string[]>(url, options);
 
-                resolve(res.result);
+                let ret = this.formatResponse(res.result,
+                                              null,
+                                              true);
+
+                resolve(ret);
             }
             catch (err) {
                 reject(err);
@@ -185,7 +197,11 @@ export class AlphaApi extends basem.ClientApiBase {
                 let res: restm.IRestResponse<AlphaInterfaces.Attachment>;
                 res = await this.rest.uploadStream<AlphaInterfaces.Attachment>("PUT", url, contentStream, options);
 
-                resolve(res.result);
+                let ret = this.formatResponse(res.result,
+                                              null,
+                                              false);
+
+                resolve(ret);
             }
             catch (err) {
                 reject(err);
@@ -311,7 +327,11 @@ export class AlphaApi extends basem.ClientApiBase {
                 let res: restm.IRestResponse<AlphaInterfaces.Gadget>;
                 res = await this.rest.get<AlphaInterfaces.Gadget>(url, options);
 
-                resolve(res.result);
+                let ret = this.formatResponse(res.result,
+                                              AlphaInterfaces.TypeInfo.Gadget,
+                                              false);
+
+                resolve(ret);
             }
             catch (err) {
                 reject(err);

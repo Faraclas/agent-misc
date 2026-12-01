@@ -586,6 +586,10 @@ pub fn synthesize(
     }
     let read = method.http_method == "get";
     let (scopes, how) = infer_scopes(&route.guid, read, area, cov);
+    let answer = method
+        .answer
+        .as_ref()
+        .map(|t| schema_of(t, types, &mut defs_used));
     let mut op = json!({
         "operationId": operation_id,
         // A method without a doc comment gets a sentence made from its name later, as a spec operation without a
@@ -606,6 +610,12 @@ pub fn synthesize(
     });
     if let Some(ct) = &method.content_type {
         op["consumes"] = json!([ct]);
+    }
+    // The answer as the library reads it; `wrapped` says whether the service sends it inside `{count, value}`
+    // (`outline::answer`).
+    if let Some(schema) = answer {
+        op["responses"] = json!({"200": {"description": "successful operation", "schema": schema}});
+        op["x-azdo-manuals"]["wrapped"] = json!(method.answer_wrapped);
     }
     let mut item = Map::new();
     item.insert(method.http_method.clone(), op);

@@ -211,6 +211,14 @@ fn go_parser_reads_methods_and_models() {
     assert_eq!(param(update, "If-Match").place, Place::Header);
     assert!(method(&p, "GetWidgetArchive").binary_answer);
     assert_eq!(method(&p, "GetWidgetArchive").accept, "application/zip");
+    // Answers: a list with a continuation token is read into `<Method>ResponseValue.Value` through the wrapper.
+    let gadget = Ty::Named("go:alpha.Gadget".into());
+    assert_eq!(m.answer, Some(Ty::Array(Box::new(gadget.clone()))));
+    assert!(m.answer_wrapped);
+    assert_eq!(get.answer, Some(gadget));
+    assert!(!get.answer_wrapped);
+    assert_eq!(method(&p, "DeleteGadget").answer, None);
+    assert_eq!(method(&p, "GetWidgetArchive").answer, None, "a stream");
     let conn = method(&p, "GetConnectionData");
     assert_eq!(param(conn, "lastChangeId64").ty, Ty::Integer("int64"));
     assert_eq!(
@@ -288,6 +296,33 @@ fn node_parser_reads_methods_and_interfaces() {
     let log = method(&p, "GetGadgetLog");
     assert!(log.binary_answer);
     assert_eq!(log.accept, "text/plain");
+    assert_eq!(log.answer, None, "a stream");
+    // Answers: `formatResponse(..., true)` reads the `{count, value}` wrapper.
+    assert_eq!(
+        h.answer,
+        Some(Ty::Array(Box::new(Ty::Named(
+            "node:AlphaInterfaces.GadgetRevision".into()
+        ))))
+    );
+    assert!(h.answer_wrapped);
+    assert_eq!(f.answer, Some(Ty::Array(Box::new(Ty::String))));
+    assert!(f.answer_wrapped);
+    assert_eq!(patch.answer, None, "void");
+    assert_eq!(
+        up.answer,
+        Some(Ty::Named("node:AlphaInterfaces.Attachment".into()))
+    );
+    assert!(!up.answer_wrapped);
+    let aliases = HashMap::from([("VSSInterfaces".to_string(), "VSSInterfaces".to_string())]);
+    assert_eq!(
+        sdk_node::ts_type(
+            "VSSInterfaces.PagedList<Thing>",
+            "AlphaInterfaces",
+            &aliases
+        ),
+        Ty::Array(Box::new(Ty::Named("node:AlphaInterfaces.Thing".into()))),
+        "a page of a list is a list"
+    );
     let board = method(&p, "GetBoardSettings");
     assert_eq!(param(board, "team").description, "Team ID or team name");
     match &p.types["node:AlphaInterfaces.GadgetRevision"] {
@@ -306,6 +341,35 @@ fn node_parser_reads_methods_and_interfaces() {
         TypeDef::Enum { values, .. } => assert_eq!(values, &["small", "large"]),
         other => panic!("{other:?}"),
     }
+}
+
+#[test]
+fn go_parser_reads_bare_lists() {
+    // A list the service sends without the `{count, value}` wrapper is read with UnmarshalBody.
+    let client = "package alpha
+
+// Search.
+func (client *ClientImpl) SearchGadgets(ctx context.Context, args SearchGadgetsArgs) (*[]Gadget, error) {
+	locationId, _ := uuid.Parse(\"11111111-0000-0000-0000-000000000002\")
+	resp, err := client.Client.Send(ctx, http.MethodGet, locationId, \"7.1\", nil, nil, nil, \"\", \"application/json\", nil)
+	var responseValue []Gadget
+	err = client.Client.UnmarshalBody(resp, &responseValue)
+	return &responseValue, err
+}
+
+type SearchGadgetsArgs struct {
+}
+";
+    let p = sdk_go::parse(&[(
+        "azuredevops/v7/alpha/client.go".to_string(),
+        client.to_string(),
+    )]);
+    let m = method(&p, "SearchGadgets");
+    assert_eq!(
+        m.answer,
+        Some(Ty::Array(Box::new(Ty::Named("go:alpha.Gadget".into()))))
+    );
+    assert!(!m.answer_wrapped);
 }
 
 #[test]
@@ -584,6 +648,50 @@ fn join_adds_what_the_spec_lacks() {
     let get = tool(&manuals, "t_main", "get_gadget");
     assert_eq!(get["inputs"]["required"], json!(["gadgetId"]));
 
+    // Answers, from the library's types: a wrapped list (Go), an object whose only list of objects is expanded, and
+    // a Node interface with its inherited fields.
+    let gadget_fields = json!({
+        "id": {"type": "integer", "format": "int32"},
+        "kind": {"type": "string"},
+        "labels": {"type": "object"},
+        "owner": {"type": "object"},
+        "parts": {"type": "array", "items": {"type": "object"}},
+        "url": {"type": "string"},
+    });
+    assert_eq!(
+        gadgets["outputs"],
+        json!({"type": "object", "properties": {
+            "count": {"type": "integer"},
+            "value": {"type": "array", "items": {"type": "object", "properties": gadget_fields}},
+        }})
+    );
+    assert_eq!(
+        get["outputs"]["properties"]["parts"],
+        json!({"type": "array", "items": {"type": "object", "properties": {
+            "name": {"type": "string"},
+            "weight": {"type": "number"},
+        }}})
+    );
+    assert_eq!(
+        tool(&manuals, "t_main", "get_gadget_history")["outputs"]["properties"]["value"]["items"],
+        json!({"type": "object", "properties": {
+            "fields": {"type": "object"},
+            "id": {"type": "number"},
+            "kind": {"type": "string"},
+            "owner": {"type": "object"},
+            "rev": {"type": "number"},
+        }})
+    );
+    assert_eq!(
+        tool(&manuals, "t_main", "get_branch_filters")["outputs"]["properties"]["value"],
+        json!({"type": "array", "items": {"type": "string"}})
+    );
+    assert_eq!(
+        tool(&manuals, "t_main", "update_gadget_parts")["outputs"],
+        json!({"type": "object"}),
+        "void"
+    );
+
     let create = tool(&manuals, "t_main", "create_gadget");
     assert!(create["description"]
         .as_str()
@@ -835,6 +943,14 @@ fn analytics_tools_from_metadata() {
         "https://analytics.dev.azure.com/contoso/{project}/_odata/v4.0-preview/WorkItems"
     );
     assert_eq!(entries[0].scopes, ["vso.analytics"]);
+    // The OData envelope; the rows' fields are those of $select.
+    let outputs = &items["outputs"]["properties"];
+    assert_eq!(outputs["@odata.nextLink"], json!({"type": "string"}));
+    assert_eq!(outputs["value"]["type"], "array");
+    assert!(outputs["value"]["items"]["description"]
+        .as_str()
+        .unwrap()
+        .contains("$select"));
     let snapshot = entries[1].tool["description"].as_str().unwrap();
     assert!(
         snapshot.contains("filter on DateSK") && snapshot.contains("meant for aggregation"),

@@ -8,6 +8,7 @@ pub mod config;
 pub mod generate;
 pub mod http;
 pub mod live;
+mod outline;
 pub mod pat;
 pub mod readtest;
 pub mod routes;

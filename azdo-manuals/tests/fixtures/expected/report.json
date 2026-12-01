@@ -24,8 +24,8 @@
       "reads": 11,
       "writes": 3,
       "untested_writes": 2,
-      "bytes": 9994,
-      "approx_tokens": 2498,
+      "bytes": 11586,
+      "approx_tokens": 2896,
       "scopes": [
         "vso.alpha_write",
         "vso.beta_manage"

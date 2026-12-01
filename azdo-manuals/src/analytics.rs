@@ -173,6 +173,20 @@ fn is_custom(name: &str) -> bool {
     name.starts_with("Custom_")
 }
 
+/// The answer of every entity set query (`utcp schema` shows it). The rows' fields are the `$select` input's, listed
+/// in its description; repeating them here would double a long list (work items have dozens, plus custom fields).
+fn outputs() -> Value {
+    json!({"type": "object", "properties": {
+        "@odata.context": {"type": "string"},
+        "@odata.count": {"type": "integer"},
+        "@odata.nextLink": {"type": "string"},
+        "value": {"type": "array", "items": {
+            "type": "object",
+            "description": "A row: the properties named in $select (listed in its description), or all of them.",
+        }},
+    }})
+}
+
 /// One read tool per entity set of the `$metadata` document.
 pub fn entries(csdl: &str, org: &str) -> Result<Vec<Entry>, String> {
     let root = parse_xml(csdl).map_err(|e| format!("Analytics $metadata: {e}"))?;
@@ -321,7 +335,7 @@ pub fn entries(csdl: &str, org: &str) -> Result<Vec<Entry>, String> {
             "inputs".into(),
             json!({"type": "object", "properties": Value::Object(sorted_map(inputs)), "required": ["project"]}),
         );
-        tool.insert("outputs".into(), json!({"type": "object"}));
+        tool.insert("outputs".into(), outputs());
         tool.insert(
             "tool_call_template".into(),
             json!({

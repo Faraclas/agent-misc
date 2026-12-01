@@ -8,7 +8,7 @@
 
 use std::collections::HashMap;
 
-use serde_json::Value;
+use serde_json::{json, Value};
 
 pub const API_VERSION: &str = "7.1";
 pub const ARCHIVE_REVISION: &str = "c7e66d986b369dce462d04c02288a6c26c155002";
@@ -60,6 +60,10 @@ pub struct Config {
     pub names: HashMap<String, HashMap<String, String>>,
     /// Request body schemas that replace the spec's, per area and operationId (see `bodies.rs`).
     pub body_overrides: HashMap<String, HashMap<String, Value>>,
+    /// Answer schemas that replace the spec's, per area and operationId: the answer as the service sends it (not
+    /// wrapped again as `{count, value}`), where the spec is wrong or describes another form. `$ref`s point into the
+    /// operation's spec. Each says where it comes from: a call of the tool, or a client library.
+    pub answer_overrides: HashMap<String, HashMap<String, Value>>,
     /// Hosts that replace the spec's, per area, for areas the service also serves under the organization. A path
     /// without `{organization}` gets it as its first segment.
     pub host_overrides: HashMap<String, String>,
@@ -178,6 +182,13 @@ impl Config {
             (
                 "body_overrides",
                 self.body_overrides
+                    .iter()
+                    .map(|(a, m)| (a, m.keys().collect()))
+                    .collect(),
+            ),
+            (
+                "answer_overrides",
+                self.answer_overrides
                     .iter()
                     .map(|(a, m)| (a, m.keys().collect()))
                     .collect(),
@@ -584,6 +595,36 @@ impl Config {
                 ),
             ]),
             body_overrides: crate::bodies::real(),
+            answer_overrides: nested(&[
+                (
+                    "build",
+                    // The spec describes the log file (`"format": "Stream"`); the tool asks for JSON, and the Go
+                    // library reads that form of the same route (GetBuildLogLines, application/json) as a
+                    // `{count, value}` list of lines.
+                    &[(
+                        "Builds_Get Build Log",
+                        json!({"type": "object", "properties": {
+                            "count": {"type": "integer"},
+                            "value": {"type": "array", "items": {"type": "string"}},
+                        }}),
+                    )],
+                ),
+                (
+                    "memberEntitlementManagement",
+                    // The spec says a list (`{"type": "array"}`, no items), which would be `{count, value}`, and the
+                    // Go library reads a bare list; the service answers a page object instead: continuationToken,
+                    // items (MemberEntitlement2: accessLevel, dateCreated, groupAssignments, id, lastAccessedDate,
+                    // member, projectEntitlements) and totalCount (checked 2026-11-30).
+                    &[(
+                        "Member Entitlements_Search Member Entitlements",
+                        json!({"type": "object", "properties": {
+                            "continuationToken": {"type": "string"},
+                            "items": {"type": "array", "items": {"$ref": "#/definitions/MemberEntitlement2"}},
+                            "totalCount": {"type": "integer", "format": "int32"},
+                        }}),
+                    )],
+                ),
+            ]),
             // The spec's host, app.vssps.visualstudio.com, refuses an organization's PAT (401); the organization's
             // identity host serves the same route and accepts it (checked 2026-11-23).
             host_overrides: HashMap::from([("profile".to_string(), "vssps.dev.azure.com".to_string())]),

@@ -109,7 +109,7 @@ type GetGadgetArgs struct {
 }
 
 // [Preview API] List gadgets.
-func (client *ClientImpl) GetGadgets(ctx context.Context, args GetGadgetsArgs) (*[]Gadget, error) {
+func (client *ClientImpl) GetGadgets(ctx context.Context, args GetGadgetsArgs) (*GetGadgetsResponseValue, error) {
 	routeValues := make(map[string]string)
 	routeValues["project"] = *args.Project
 
@@ -136,8 +136,9 @@ func (client *ClientImpl) GetGadgets(ctx context.Context, args GetGadgetsArgs) (
 		return nil, err
 	}
 
-	var responseValue []Gadget
-	err = client.Client.UnmarshalCollectionBody(resp, &responseValue)
+	var responseValue GetGadgetsResponseValue
+	responseValue.ContinuationToken = resp.Header.Get(azuredevops.HeaderKeyContinuationToken)
+	err = client.Client.UnmarshalCollectionBody(resp, &responseValue.Value)
 	return &responseValue, err
 }
 
@@ -151,6 +152,12 @@ type GetGadgetsArgs struct {
 	SearchCriteria *GadgetSearchCriteria
 	// (optional) Changed since.
 	Since *azuredevops.Time
+}
+
+// Return type for the GetGadgets function
+type GetGadgetsResponseValue struct {
+	Value             []Gadget
+	ContinuationToken string
 }
 
 // Update a gadget.

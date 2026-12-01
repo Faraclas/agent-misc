@@ -22,6 +22,10 @@
           { "in": "query", "name": "kind", "required": false, "type": "string", "enum": ["round", "square"] },
           { "$ref": "#/parameters/api-Version" }
         ],
+        "responses": {
+          "200": { "description": "successful operation",
+            "schema": { "type": "array", "items": { "$ref": "#/definitions/WidgetInfo" } } }
+        },
         "security": [{ "oauth2": ["vso.alpha"] }]
       },
       "post": {
@@ -34,6 +38,9 @@
           { "in": "body", "name": "body", "required": true, "schema": { "$ref": "#/definitions/Widget" } },
           { "$ref": "#/parameters/api-Version" }
         ],
+        "responses": {
+          "201": { "description": "created", "schema": { "$ref": "#/definitions/Widget" } }
+        },
         "security": [{ "oauth2": ["vso.alpha_write"] }]
       }
     },
@@ -50,6 +57,10 @@
           { "in": "header", "name": "X-Trace", "required": false, "type": "string" },
           { "$ref": "#/parameters/api-Version-preview.2" }
         ],
+        "responses": {
+          "200": { "description": "successful operation", "schema": { "$ref": "#/definitions/WidgetInfo" } },
+          "404": { "description": "not found" }
+        },
         "security": [{ "oauth2": ["vso.alpha"] }]
       },
       "delete": {
@@ -137,6 +148,9 @@
           { "in": "path", "name": "logId", "required": true, "type": "integer", "format": "int32" },
           { "$ref": "#/parameters/api-Version" }
         ],
+        "responses": {
+          "200": { "description": "successful operation", "schema": { "type": "string", "format": "Stream" } }
+        },
         "security": [{ "oauth2": ["vso.alpha"] }]
       }
     },
@@ -146,6 +160,9 @@
         "operationId": "Archive_Get Zip",
         "produces": ["application/zip"],
         "parameters": [{ "$ref": "#/parameters/api-Version" }],
+        "responses": {
+          "200": { "description": "successful operation", "schema": { "type": "string", "format": "Stream" } }
+        },
         "security": [{ "oauth2": ["vso.alpha"] }]
       }
     }
@@ -213,6 +230,43 @@
       "description": "Too deep to inline.",
       "type": "object",
       "properties": { "x": { "type": "string" } }
+    },
+    "WidgetBase": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "integer", "format": "int32" },
+        "name": { "type": "string" }
+      }
+    },
+    "WidgetInfo": {
+      "description": "A widget, as answers show it.",
+      "type": "object",
+      "allOf": [{ "$ref": "#/definitions/WidgetBase" }],
+      "properties": {
+        "name": { "description": "Its own name wins over the inherited one.", "type": "string", "format": "free text" },
+        "createdDate": { "type": "string", "format": "date-time" },
+        "kind": { "$ref": "#/definitions/WidgetKind" },
+        "owner": { "$ref": "#/definitions/Owner" },
+        "tags": { "type": "array", "items": { "type": "string" } },
+        "parts": { "type": "array", "items": { "$ref": "#/definitions/Part" } },
+        "_links": { "type": "object" }
+      }
+    },
+    "WidgetKind": { "type": "string", "enum": ["round", "square"] },
+    "Owner": {
+      "type": "object",
+      "properties": {
+        "displayName": { "type": "string" },
+        "manager": { "$ref": "#/definitions/Owner" }
+      }
+    },
+    "Part": {
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "weight": { "type": "number", "format": "double" },
+        "owner": { "$ref": "#/definitions/Owner" }
+      }
     }
   },
   "parameters": {

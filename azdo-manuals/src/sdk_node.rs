@@ -4,7 +4,9 @@
 //! builds `routeValues` and `queryValues` objects (keys are the names on the wire; `queryValues.x = ...` adds more),
 //! calls `getVersioningData("<version>", "<area>", "<guid>", ...)`, then `this.rest.get|create|update|replace|del`,
 //! `this.rest.uploadStream("<VERB>", ...)` or, for a stream answer, `this.http.get|post` with an Accept header. Nested
-//! query objects are sent flattened (`searchCriteria.status=...`), like the REST spec describes them.
+//! query objects are sent flattened (`searchCriteria.status=...`), like the REST spec describes them. The answer type
+//! is the signature's `Promise<T>` (`PagedList<T>` is a list); `formatResponse(res.result, ..., true)` reads the
+//! service's `{count, value}` wrapper.
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -44,6 +46,13 @@ static CONTENT_TYPE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"customHeaders\["Content-Type"\] = "([^"]+)""#).unwrap());
 static LEADING: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^([A-Za-z_$][\w$]*)(?:\.([A-Za-z_$][\w$]*))?").unwrap());
+/// The method's answer type, from its signature's `): Promise<T> {`.
+static ANSWER: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?m)\):\s*Promise<(.*)>\s*\{\s*$").unwrap());
+/// `formatResponse(res.result, <type info>, true)` reads the service's `{count, value}` wrapper.
+static FORMAT_RESPONSE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"formatResponse\(\s*res\.result,\s*[^,]+,\s*(true|false)\s*\)").unwrap()
+});
 
 /// Interfaces before inheritance: key -> (description, `extends` list, own properties).
 type RawInterfaces = HashMap<String, (String, Vec<Ty>, Vec<(String, Ty, String)>)>;
@@ -93,6 +102,12 @@ pub fn ts_type(expr: &str, module: &str, aliases: &HashMap<String, String>) -> T
             })
             .unwrap_or("any");
         return Ty::Map(Box::new(ts_type(value, module, aliases)));
+    }
+    // A page of a list (`VSSInterfaces.PagedList<T>`); the continuation token comes in a header.
+    if let Some((before, inner)) = e.strip_suffix('>').and_then(|s| s.split_once("PagedList<")) {
+        if before.is_empty() || before.ends_with('.') {
+            return Ty::Array(Box::new(ts_type(inner, module, aliases)));
+        }
     }
     if e.contains('|') || e.contains('{') || e.contains('<') {
         return Ty::Any;
@@ -401,6 +416,14 @@ fn parse_api(
                 });
             }
         }
+        let answer = match ANSWER.captures(body) {
+            Some(c) if !binary && c[1].trim() != "void" => Some(ts_type(&c[1], module, &aliases)),
+            _ => None,
+        };
+        let answer_wrapped = answer.is_some()
+            && FORMAT_RESPONSE
+                .captures(body)
+                .is_some_and(|c| &c[1] == "true");
         methods.push(Method {
             sdk: Sdk::Node,
             client: module.to_string(),
@@ -414,6 +437,8 @@ fn parse_api(
             content_type,
             accept,
             binary_answer: binary,
+            answer,
+            answer_wrapped,
         });
     }
 }
