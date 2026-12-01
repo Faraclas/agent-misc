@@ -18,7 +18,9 @@ use serde_json::{json, Value};
 
 use crate::cli::{help, help_alias, left_out_lines, next_steps, which};
 use crate::config::{why, Config, API_VERSION, PAT_VAR};
-use crate::generate::{generate, DELETE_NOTE, FILE_ANSWER, UNTESTED, UTCP_MAX_HINT_CHARS};
+use crate::generate::{
+    generate, ALSO_LIST, DELETE_NOTE, FILE_ANSWER, UNTESTED, UTCP_MAX_HINT_CHARS,
+};
 use crate::http::{Request, Response, Transport};
 use crate::names;
 use crate::search_test::{self, parse_cases, Case, Outcome, Row, Totals};
@@ -350,6 +352,142 @@ fn upload_and_file_answers() {
     assert_eq!(tools["get_zen"]["outputs"]["type"], "string");
     assert_eq!(tools["list_issue_assignees"]["outputs"]["type"], "array");
     assert_eq!(tools["delete_issue_comment"]["outputs"]["type"], "null");
+}
+
+#[test]
+fn answer_outlines() {
+    let tools = tools_by_name(&run_generate().0);
+    let outputs = |name: &str| tools[name]["outputs"].clone();
+    // An object: each field's type and format, a list's item type; nested objects and $refs stay `object`.
+    assert_eq!(
+        outputs("get_repo"),
+        json!({"type": "object", "properties": {
+            "id": {"type": "integer", "format": "int64"},
+            "name": {"type": "string"},
+            "html_url": {"type": "string", "format": "uri"},
+            "description": {"type": "string"},
+            "owner": {"type": "object"},
+            "license": {"type": ["null", "object"]},
+            "topics": {"type": "array", "items": {"type": "string"}},
+            "parent": {"type": "object"},
+            "pushed_at": {"type": "string", "format": "date-time"}
+        }})
+    );
+    // A list: its items' fields.
+    assert_eq!(
+        outputs("list_issue_assignees"),
+        json!({"type": "array", "items": {"type": "object", "properties": {
+            "login": {"type": "string"},
+            "id": {"type": "integer", "format": "int64"},
+            "avatar_url": {"type": "string", "format": "uri"}
+        }}})
+    );
+    // An envelope: `items` is the answer's list even next to another list of objects, which stays one level.
+    let search = outputs("search_code");
+    let fields = &search["properties"];
+    assert_eq!(fields["total_count"], json!({"type": "integer"}));
+    assert_eq!(fields["incomplete_results"], json!({"type": "boolean"}));
+    assert_eq!(
+        fields["items"],
+        json!({"type": "array", "items": {"type": "object", "properties": {
+            "name": {"type": "string"},
+            "path": {"type": "string"},
+            "score": {"type": "number"},
+            "repository": {"type": "object"},
+            "text_matches": {"type": "array", "items": {"type": "object"}}
+        }}})
+    );
+    assert_eq!(
+        fields["other_lists"],
+        json!({"type": "array", "items": {"type": "object"}})
+    );
+    // The only list of objects is the answer's list; a list of strings does not count.
+    let tasks = outputs("list_agent_tasks_for_repo");
+    assert_eq!(
+        tasks["properties"]["labels"],
+        json!({"type": "array", "items": {"type": "string"}})
+    );
+    assert_eq!(
+        tasks["properties"]["tasks"]["items"]["properties"],
+        json!({
+            "id": {"type": "string"},
+            "state": {"type": "string"},
+            "creator": {"type": "object"},
+            "created_at": {"type": "string", "format": "date-time"}
+        })
+    );
+    // oneOf objects (allOf inside): their fields merged, in order.
+    assert_eq!(
+        outputs("get_authenticated_user")["properties"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .collect::<Vec<_>>(),
+        ["login", "id", "avatar_url", "private_gists", "plan"]
+    );
+    // oneOf a list or an object: typed object (utcp's type is one name), with both, and the description says so.
+    let content = outputs("get_content");
+    assert_eq!(content["type"], "object");
+    assert_eq!(content["description"], ALSO_LIST);
+    assert_eq!(content["properties"]["encoding"], json!({"type": "string"}));
+    assert_eq!(
+        content["items"]["properties"]["name"],
+        json!({"type": "string"})
+    );
+    // Non-JSON, file and no-content answers are unchanged.
+    assert_eq!(outputs("get_zen"), json!({"type": "string"}));
+    assert!(outputs("download_job_logs_for_workflow_run")
+        .get("properties")
+        .is_none());
+
+    let out = |schema: Value, extra: Value| {
+        let mut responses = json!({"200": {"description": "Response",
+                                          "content": {"application/json": {"schema": schema}}}});
+        responses
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        let spec = json!({"paths": {"/x": {"get": {"operationId": "x/y", "summary": "Get an x",
+                                                  "responses": responses}}}});
+        let ops = crate::generate::operations(&spec);
+        crate::generate::outputs(&spec, &ops[0]).unwrap()
+    };
+    let user = json!({"type": "object", "properties": {"login": {"type": "string"}}});
+    let star =
+        json!({"type": "object", "properties": {"starred_at": {"type": "string"}, "user": user}});
+    // anyOf two lists: a list whose items have the fields of both.
+    assert_eq!(
+        out(
+            json!({"anyOf": [{"type": "array", "items": user}, {"type": "array", "items": star}]}),
+            json!({})
+        ),
+        json!({"type": "array", "items": {"type": "object", "properties": {
+            "login": {"type": "string"},
+            "starred_at": {"type": "string"},
+            "user": {"type": "object"}
+        }}})
+    );
+    // Several lists of objects and no envelope: none is the answer's list.
+    assert_eq!(
+        out(
+            json!({"type": "object", "properties": {"commits": {"type": "array", "items": user},
+                                                    "files": {"type": "array", "items": user}}}),
+            json!({})
+        ),
+        json!({"type": "object", "properties": {
+            "commits": {"type": "array", "items": {"type": "object"}},
+            "files": {"type": "array", "items": {"type": "object"}}
+        }})
+    );
+    // `data` and `value` are envelopes too; the null note stays, after the description, before the fields.
+    let page = out(
+        json!({"type": "object", "properties": {"value": {"type": "array", "items": user}}}),
+        json!({"204": {"description": "Response if repository is empty"}}),
+    );
+    assert_eq!(
+        serde_json::to_string(&page).unwrap(),
+        r#"{"type":"object","description":"Null if the repository is empty.","properties":{"value":{"type":"array","items":{"type":"object","properties":{"login":{"type":"string"}}}}}}"#
+    );
 }
 
 #[test]

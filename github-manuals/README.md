@@ -53,7 +53,9 @@ Tool names follow GitHub's operation names in snake_case: `repos/create-or-updat
 `github_repos.create_or_update_file_contents`. A bare verb gets its noun (`repos/get` is `get_repo`), and the area is
 added where the name would be unclear (`pulls/list-files` is `list_pull_request_files`, `dependabot/get-alert` is
 `get_dependabot_alert`). Arguments are GitHub's own: path parameters, query parameters and the fields of the request
-body side by side (`create_issue` takes `owner`, `repo`, `title`, `body`, `labels`, ...). Three operations have a
+body side by side (`create_issue` takes `owner`, `repo`, `title`, `body`, `labels`, ...). Each tool's `outputs`
+(shown by `utcp schema`) outlines its answer: the top-level fields with their types, and the fields of the items of
+its list, so an agent can choose `--fields` before its first call. Three operations have a
 second tool that asks GitHub for another format: `get_raw_content` prints a file as it is instead of base64 in JSON,
 and `download_release_asset` and `download_codeql_database` save the file. Writes not yet covered by a
 live write test start their description with `(untested)`. In 0.1.0, 117 of the 222 writes worked against a throwaway

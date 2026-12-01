@@ -33,7 +33,10 @@
         ],
         "requestBody": {"required": false, "content": {"application/json": {"schema": {}}}},
         "responses": {
-          "200": {"description": "Response", "content": {"application/json": {"schema": {"type": "object"}}}},
+          "200": {"description": "Response", "content": {"application/json": {"schema": {"oneOf": [
+            {"type": "array", "items": {"type": "object", "properties": {"type": {"type": "string"}, "name": {"type": "string"}, "path": {"type": "string"}}}},
+            {"type": "object", "properties": {"type": {"type": "string"}, "encoding": {"type": "string"}, "content": {"type": "string"}}}
+          ]}}}},
           "302": {"description": "Found"}
         },
         "x-github": {"category": "repos", "subcategory": "contents"}
@@ -92,7 +95,7 @@
         "description": "Lists the assignees of an issue.\n\nNote: Only users with push access are listed. Use the Link header to get the URL for the next page of assignees.\n\nTo add labels, see \"[Add labels to an issue](https://docs.github.com/rest/issues/labels#add-labels-to-an-issue).\" To remove assignees, use `DELETE /repos/{owner}/{repo}/issues/{issue_number}/assignees`.",
         "operationId": "issues/list-assignees",
         "parameters": [{"$ref": "#/components/parameters/owner"}, {"$ref": "#/components/parameters/repo"}, {"$ref": "#/components/parameters/issue-number"}],
-        "responses": {"200": {"description": "Response", "content": {"application/json": {"schema": {"type": "array"}}}}},
+        "responses": {"200": {"description": "Response", "content": {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/simple-user"}}}}}},
         "x-github": {"category": "issues", "subcategory": "assignees"}
       },
       "delete": {
@@ -199,7 +202,16 @@
         "operationId": "agent-tasks/list-tasks-for-repo",
         "parameters": [{"$ref": "#/components/parameters/owner"}, {"$ref": "#/components/parameters/repo"},
           {"name": "creator_id", "in": "query", "description": "Filter by creator. Accepts one or more user IDs.", "schema": {"type": "array", "items": {"type": "integer"}}}],
-        "responses": {"200": {"description": "Tasks retrieved successfully", "content": {"application/json": {"schema": {"type": "object"}}}}},
+        "responses": {"200": {"description": "Tasks retrieved successfully", "content": {"application/json": {"schema": {"type": "object", "properties": {
+          "total_count": {"type": "integer"},
+          "labels": {"type": "array", "items": {"type": "string"}},
+          "tasks": {"type": "array", "items": {"type": "object", "properties": {
+            "id": {"type": "string"},
+            "state": {"type": "string", "enum": ["queued", "completed"]},
+            "creator": {"oneOf": [{"type": "object", "properties": {"id": {"type": "integer"}}}]},
+            "created_at": {"type": "string", "format": "date-time"}
+          }}}
+        }}}}}},
         "x-github": {"category": "agent-tasks", "subcategory": "agent-tasks"}
       }
     },
@@ -209,7 +221,18 @@
         "description": "Searches for code. To get more results, call `GET /search/code` again with the next page.",
         "operationId": "search/code",
         "parameters": [{"name": "q", "in": "query", "required": true, "description": "The query contains one or more search keywords and qualifiers.", "schema": {"type": "string"}}],
-        "responses": {"200": {"description": "Response", "content": {"application/json": {"schema": {"type": "object"}}}}},
+        "responses": {"200": {"description": "Response", "content": {"application/json": {"schema": {"type": "object", "properties": {
+          "total_count": {"type": "integer"},
+          "incomplete_results": {"type": "boolean"},
+          "items": {"type": "array", "items": {"type": "object", "properties": {
+            "name": {"type": "string"},
+            "path": {"type": "string"},
+            "score": {"type": "number"},
+            "repository": {"$ref": "#/components/schemas/repository"},
+            "text_matches": {"type": "array", "items": {"type": "object", "properties": {"fragment": {"type": "string"}}}}
+          }}},
+          "other_lists": {"type": "array", "items": {"$ref": "#/components/schemas/simple-user"}}
+        }}}}}},
         "x-github": {"category": "search", "subcategory": "search"}
       }
     },
@@ -217,7 +240,10 @@
       "get": {
         "summary": "Get the authenticated user",
         "operationId": "users/get-authenticated",
-        "responses": {"200": {"description": "Response", "content": {"application/json": {"schema": {"type": "object"}}}}},
+        "responses": {"200": {"description": "Response", "content": {"application/json": {"schema": {"oneOf": [
+          {"allOf": [{"$ref": "#/components/schemas/simple-user"}, {"type": "object", "properties": {"private_gists": {"type": "integer"}, "plan": {"type": "object", "properties": {"seats": {"type": "integer"}}}}}]},
+          {"$ref": "#/components/schemas/simple-user"}
+        ]}}}}},
         "x-github": {"category": "users", "subcategory": "users"}
       }
     },
@@ -275,7 +301,22 @@
       "alert-number": {"name": "alert_number", "in": "path", "required": true, "description": "The number that identifies an alert. You can find this at the end of the URL for a code scanning alert within GitHub, and in the `number` field in the response from the `GET /repos/{owner}/{repo}/code-scanning/alerts` operation.", "schema": {"type": "integer"}}
     },
     "schemas": {
-      "repository": {"type": "object", "properties": {"name": {"type": "string"}}},
+      "repository": {"type": "object", "description": "A repository on GitHub.", "properties": {
+        "id": {"type": "integer", "format": "int64", "readOnly": true},
+        "name": {"type": "string"},
+        "html_url": {"type": "string", "format": "uri"},
+        "description": {"type": "string", "nullable": true},
+        "owner": {"$ref": "#/components/schemas/simple-user"},
+        "license": {"anyOf": [{"type": "null"}, {"type": "object", "properties": {"key": {"type": "string"}}}]},
+        "topics": {"type": "array", "items": {"type": "string"}},
+        "parent": {"allOf": [{"$ref": "#/components/schemas/repository"}]},
+        "pushed_at": {"type": "string", "format": "date-time"}
+      }},
+      "simple-user": {"title": "Simple User", "type": "object", "properties": {
+        "login": {"type": "string"},
+        "id": {"type": "integer", "format": "int64"},
+        "avatar_url": {"type": "string", "format": "uri"}
+      }},
       "issue-node": {"title": "Issue node", "type": "object", "description": "A node of an issue tree.", "properties": {
         "number": {"type": "integer"},
         "children": {"type": "array", "items": {"$ref": "#/components/schemas/issue-node"}}

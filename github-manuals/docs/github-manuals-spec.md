@@ -65,9 +65,29 @@ Everything else becomes a tool in the manual of its `x-github` category, or of i
   and titles are dropped. A `oneOf`/`anyOf` without a description takes the sentences its branches share. An array
   query parameter takes one value: GitHub reads a list as repeated parameters, utcp sends it comma-separated, so
   GitHub's "Accepts one or more" sentence goes and "Takes one value." is added.
-- **Outputs:** only success answers count (2xx; a redirect is followed by utcp, so it is never the answer).
-  Response schemas are not copied: agents see the answer itself, and copying them would double the manuals' size.
-  - `object`, `array` (also for a schema with only `items`) or `string` (non-JSON answers such as `get_zen`).
+- **Outputs:** only success answers count (2xx; a redirect is followed by utcp, so it is never the answer). When
+  several have content, the first one's schema is outlined.
+  - `object`, `array` (also for a schema with only `items`, or alternatives that are all lists) or `string` (non-JSON
+    answers such as `get_zen`).
+  - **The answer outline** (the same format as utcp's own OpenAPI import and azdo-manuals): for an object, its
+    `properties`, each top-level field with its `type`, a known `format`, and a list's `items.type`; for a list, its
+    `items` with their fields the same way. The answer's list also shows its items' fields: in an object answer, the
+    `value`, `items`, `results` or `data` list, else its only list of objects (`list_workflow_runs`:
+    `workflow_runs`; a list of strings does not count; with several lists of objects, none). That is the list utcp's
+    `--fields` and `--where` work on. Nothing goes deeper: a nested object, or a list's items, is `{"type":
+    "object"}`. `$ref`, `allOf`, `oneOf` and `anyOf` are folded in: an answer's alternatives (`get_authenticated_user`:
+    a private or a public user; `list_stargazers_for_repo`: two kinds of list) list the fields of all of them, the
+    first declaration of a field winning, because an agent choosing `--fields` needs every field it may get and utcp
+    does not say which alternative came. A field of several types lists them (`"type": ["null", "object"]`), as the
+    description declares them; `nullable` is not added, since it does not change what `--fields` picks. utcp's
+    answer `type` is one name, so an answer that is an object or a list (`get_content`: a file, or a directory) is
+    `object` with both `properties` and `items`, and its description says "Can also be a list; its items' fields are
+    under items.". No `required`, field descriptions or enums: the outline is there to pick fields, not to validate.
+  - Why: an agent can only use `--fields` on its first call if it sees the fields beforehand, and answers are
+    utcp's largest cost without `--fields` (an Azure DevOps list: 2.9k tokens, 0.6k with `--fields`). Full
+    response schemas would be several times larger, hence one level. Outlines are 330 bytes (compact JSON) at the
+    median, 1.6 KB at the 95th percentile and 3.9 KB at most (a full repository, 105 fields); they make the
+    manuals about half again as large (with the current pin: 1.40 MB to 2.13 MB as written).
   - The description is GitHub's response description, unless it only names the outcome or the status ("OK",
     "Response if merge was successful"), restates the summary, or differs between several success answers (utcp
     does not show which one came).

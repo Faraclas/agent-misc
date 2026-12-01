@@ -19,7 +19,26 @@
         "properties": {}
       },
       "outputs": {
-        "type": "object"
+        "type": "object",
+        "properties": {
+          "login": {
+            "type": "string"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "avatar_url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "private_gists": {
+            "type": "integer"
+          },
+          "plan": {
+            "type": "object"
+          }
+        }
       },
       "tool_call_template": {
         "call_template_type": "http",

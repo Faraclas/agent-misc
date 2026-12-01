@@ -40,6 +40,10 @@ that the token lacks something:
   `list_workflow_runs_for_repo` takes `status` (also a conclusion such as `failure`), `branch`, `event` and `created`;
   `list_jobs_for_workflow_run` and `list_check_runs_for_ref` take `filter: "latest"` (only the last attempt), and
   check runs also `check_name` and `status`. `--fields` then keeps only the fields you need.
+- **Answer fields:** `utcp schema <tool>` shows what the tool answers (`outputs`): each top-level field with its
+  type, and for a list the fields of its items (the list `--fields` and `--where` work on, such as `workflow_runs`
+  of `list_workflow_runs` or `items` of a search). Deeper objects show only `object`. Pick `--fields` from it on the
+  first call instead of fetching a whole answer to see its fields.
 - **Filtering what GitHub cannot (`--where`):** utcp keeps only the list items that match. For example:
   - failed jobs of a run: `list_jobs_for_workflow_run` with `--where 'conclusion=failure|cancelled'`;
   - one job's failed steps: `get_job_for_workflow_run` with `--where steps.conclusion=failure`;

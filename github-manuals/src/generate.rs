@@ -34,6 +34,9 @@ pub const FILE_ANSWER: &str = "A file. utcp saves it (to the Downloads folder, o
                                prints {\"type\": \"file\", \"path\", \"mime_type\", \"bytes\", \"filename\"}.";
 /// Ends the output description of a tool that has a successful answer with no content next to one with content.
 pub const NULL_TOO: &str = "Can also be null (an answer with no content).";
+/// Ends the outputs description of an answer that is an object or a list (`get_content`: a file, or a directory's
+/// entries). utcp's `type` is one name, so the outline is typed `object` and also has `items`.
+pub const ALSO_LIST: &str = "Can also be a list; its items' fields are under items.";
 /// The output of a write whose successful answer has no content.
 pub const NO_CONTENT: &str = "No content: the call answers null when it worked.";
 /// Ends the description of a yes/no check: a GET whose successful answer has no content ("Check if a user is
@@ -510,34 +513,241 @@ pub(crate) fn outputs(spec: &Value, o: &Operation) -> Result<Value> {
         };
         return Ok(json!({"type": "null", "description": description}));
     };
-    let mut out = Map::new();
-    match content.get("application/json") {
-        Some(media) => {
-            let schema = deref(spec, media.get("schema").unwrap_or(&Value::Null))?;
-            let t = match schema.get("type").and_then(Value::as_str) {
-                Some(t) => t,
-                None if schema.get("items").is_some() => "array",
-                None => "object",
-            };
-            out.insert("type".into(), json!(t));
-        }
+    let (out, also_list) = match content.get("application/json") {
+        Some(media) => answer_outline(spec, media.get("schema").unwrap_or(&Value::Null))?,
         None => {
+            let mut out = Map::new();
             out.insert("type".into(), json!("string"));
+            (out, false)
         }
-    }
+    };
     let alike = answers.iter().all(|(_, d)| d.trim() == description.trim());
     let mut description = if alike {
         answer_description(description, &format!("{} {}", github_summary(o), o.path))
     } else {
         String::new()
     };
+    if also_list {
+        description = format!("{description} {ALSO_LIST}").trim().to_string();
+    }
     if let Some(null) = empty {
         description = format!("{description} {null}").trim().to_string();
     }
+    // The description goes right after the type, before the fields.
+    let mut fields = out.into_iter();
+    let mut out: Map<String, Value> = fields.next().into_iter().collect();
     if !description.is_empty() {
         out.insert("description".into(), json!(description));
     }
+    out.extend(fields);
     Ok(Value::Object(out))
+}
+
+/// What a schema says about one value, with `$ref`, `allOf`, `oneOf` and `anyOf` folded in: the types it declares
+/// (in order, without repeats), its first known format, its fields (the first schema to declare one wins) and the
+/// schemas of its list items. Merging the alternatives of a `oneOf` this way lists every field an answer can have,
+/// which is what an agent picking fields with `--fields` needs; utcp does not say which alternative came.
+#[derive(Default)]
+struct Shape<'a> {
+    types: Vec<Value>,
+    format: Option<&'a str>,
+    props: IndexMap<&'a str, &'a Value>,
+    items: Vec<&'a Value>,
+}
+
+impl<'a> Shape<'a> {
+    fn of(spec: &'a Value, schema: &'a Value) -> Result<Self> {
+        let mut shape = Shape::default();
+        shape.fold(spec, schema, 0)?;
+        Ok(shape)
+    }
+
+    /// The list items of every alternative, as one shape.
+    fn item_shape(&self, spec: &'a Value) -> Result<Self> {
+        let mut shape = Shape::default();
+        for items in &self.items {
+            shape.fold(spec, items, 0)?;
+        }
+        Ok(shape)
+    }
+
+    fn fold(&mut self, spec: &'a Value, schema: &'a Value, depth: usize) -> Result<()> {
+        if depth > SHAPE_DEPTH {
+            return Ok(());
+        }
+        let schema = deref(spec, schema)?;
+        let declared = match schema.get("type") {
+            Some(Value::Array(types)) => types.iter().collect(),
+            Some(t @ Value::String(_)) => vec![t],
+            _ => Vec::new(),
+        };
+        for t in declared {
+            if !self.types.contains(t) {
+                self.types.push(t.clone());
+            }
+        }
+        if self.format.is_none() {
+            self.format = schema
+                .get("format")
+                .and_then(Value::as_str)
+                .filter(|f| SCHEMA_FORMATS.contains(f));
+        }
+        for (name, prop) in obj(schema.get("properties").unwrap_or(&Value::Null)) {
+            self.props.entry(name.as_str()).or_insert(prop);
+        }
+        if let Some(items) = schema.get("items") {
+            self.items.push(items);
+        }
+        for key in ["allOf", "oneOf", "anyOf"] {
+            for part in schema
+                .get(key)
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                self.fold(spec, part, depth + 1)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The declared types, else `object` for a schema with only fields, `array` for one with only items.
+    fn kinds(&self) -> Vec<Value> {
+        if !self.types.is_empty() {
+            self.types.clone()
+        } else if !self.props.is_empty() {
+            vec![json!("object")]
+        } else if !self.items.is_empty() {
+            vec![json!("array")]
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn is(&self, kind: &str) -> bool {
+        self.kinds().iter().any(|k| k == kind)
+    }
+
+    /// `type` as the source declares it: one name, or a list of names for alternatives of several types.
+    fn type_value(&self) -> Option<Value> {
+        let mut kinds = self.kinds();
+        match kinds.len() {
+            0 => None,
+            1 => kinds.pop(),
+            _ => Some(Value::Array(kinds)),
+        }
+    }
+
+    /// Each field's outline: its type and format, and a list's item type. Nothing deeper.
+    fn fields(&self, spec: &'a Value) -> Result<Map<String, Value>> {
+        let mut out = Map::new();
+        for (&name, &prop) in &self.props {
+            out.insert(
+                name.to_string(),
+                field_outline(spec, &Shape::of(spec, prop)?)?,
+            );
+        }
+        Ok(out)
+    }
+
+    /// The field holding the answer's list, the one utcp's `--fields` and `--where` work on: a [`LIST_KEYS`] list,
+    /// else the only list of objects.
+    fn list_key(&self, spec: &'a Value) -> Result<Option<&'a str>> {
+        let mut lists = Vec::new();
+        for (&name, &prop) in &self.props {
+            let field = Shape::of(spec, prop)?;
+            if !field.is("array") {
+                continue;
+            }
+            if LIST_KEYS.contains(&name) {
+                return Ok(Some(name));
+            }
+            if field.item_shape(spec)?.is("object") {
+                lists.push(name);
+            }
+        }
+        Ok(match lists.as_slice() {
+            [only] => Some(*only),
+            _ => None,
+        })
+    }
+}
+
+/// The fields that hold an answer's list, in the order utcp looks for them.
+const LIST_KEYS: [&str; 4] = ["value", "items", "results", "data"];
+/// Most `$ref`, `allOf`, `oneOf` and `anyOf` levels followed for one value's shape: a guard against cycles.
+const SHAPE_DEPTH: usize = 8;
+
+/// One field's outline: `type` (and `format`), and for a list its items' `type`.
+fn field_outline(spec: &Value, shape: &Shape) -> Result<Value> {
+    let mut out = Map::new();
+    if let Some(t) = shape.type_value() {
+        out.insert("type".into(), t);
+    }
+    if let Some(f) = shape.format {
+        out.insert("format".into(), json!(f));
+    }
+    if shape.is("array") {
+        if let Some(t) = shape.item_shape(spec)?.type_value() {
+            out.insert("items".into(), json!({"type": t}));
+        }
+    }
+    Ok(Value::Object(out))
+}
+
+/// A list's outline: `type`, and its items' type and fields, one level.
+fn list_outline(spec: &Value, shape: &Shape) -> Result<Value> {
+    let items = shape.item_shape(spec)?;
+    let mut item = Map::new();
+    if let Some(t) = items.type_value() {
+        item.insert("type".into(), t);
+    }
+    let fields = items.fields(spec)?;
+    if !fields.is_empty() {
+        item.insert("properties".into(), Value::Object(fields));
+    }
+    let mut out = Map::new();
+    out.insert("type".into(), json!("array"));
+    if !item.is_empty() {
+        out.insert("items".into(), Value::Object(item));
+    }
+    Ok(Value::Object(out))
+}
+
+/// The outline of a JSON answer: its `type`; for an object its fields (type and format, a list's item type) with
+/// the answer's list ([`Shape::list_key`]) also showing its items' fields; for a list its items' fields. Deeper
+/// objects are only `{"type": "object"}`. utcp's `type` of an answer is one name, so an answer that is an object or
+/// a list is typed `object` with both `properties` and `items`, and the second value says so.
+fn answer_outline(spec: &Value, schema: &Value) -> Result<(Map<String, Value>, bool)> {
+    let shape = Shape::of(spec, schema)?;
+    let kinds = shape.kinds();
+    let object = shape.is("object");
+    let list = shape.is("array");
+    let t = match kinds.as_slice() {
+        [Value::String(t)] => t.as_str(),
+        _ if object => "object",
+        [Value::String(t), ..] => t.as_str(),
+        _ => "object",
+    };
+    let mut out = Map::new();
+    out.insert("type".into(), json!(t));
+    if t == "object" {
+        let mut fields = shape.fields(spec)?;
+        if let Some(key) = shape.list_key(spec)? {
+            let list = list_outline(spec, &Shape::of(spec, shape.props[key])?)?;
+            fields.insert(key.to_string(), list);
+        }
+        if !fields.is_empty() {
+            out.insert("properties".into(), Value::Object(fields));
+        }
+    }
+    let also_list = list && t != "array";
+    if list {
+        if let Some(items) = list_outline(spec, &shape)?.get("items") {
+            out.insert("items".into(), items.clone());
+        }
+    }
+    Ok((out, also_list))
 }
 
 fn upload_schema() -> Value {

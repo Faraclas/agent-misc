@@ -61,7 +61,10 @@
         ]
       },
       "outputs": {
-        "type": "array"
+        "type": "array",
+        "items": {
+          "type": "object"
+        }
       },
       "tool_call_template": {
         "call_template_type": "http",
@@ -292,7 +295,23 @@
         ]
       },
       "outputs": {
-        "type": "array"
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "login": {
+              "type": "string"
+            },
+            "id": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "avatar_url": {
+              "type": "string",
+              "format": "uri"
+            }
+          }
+        }
       },
       "tool_call_template": {
         "call_template_type": "http",

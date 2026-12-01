@@ -27,7 +27,47 @@
         ]
       },
       "outputs": {
-        "type": "object"
+        "type": "object",
+        "properties": {
+          "total_count": {
+            "type": "integer"
+          },
+          "incomplete_results": {
+            "type": "boolean"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string"
+                },
+                "score": {
+                  "type": "number"
+                },
+                "repository": {
+                  "type": "object"
+                },
+                "text_matches": {
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          },
+          "other_lists": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        }
       },
       "tool_call_template": {
         "call_template_type": "http",
