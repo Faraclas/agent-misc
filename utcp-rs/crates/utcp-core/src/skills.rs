@@ -972,7 +972,8 @@ mod tests {
         }
     }
 
-    /// Agents learn to filter list answers, to trust notes, and to page on.
+    /// Agents learn to search for several tools at once, to filter list answers, to trust notes, and
+    /// to page on.
     #[test]
     fn rendered_skill_teaches_where() {
         for platform in [
@@ -982,13 +983,12 @@ mod tests {
             let md = render_skill_markdown(platform, &[]);
             for needle in [
                 "`--where 'path=a|b'`",
-                "a date alone is that whole UTC day",
-                "`note` in `batch`",
-                "which keys aren't in the schema",
+                "(more in `call --help`)",
+                "which keys it doesn't\n  have",
                 "fix the value rather than conclude there",
                 "plus those in `next_page`",
                 "`fields`, `where` and `out`",
-                "see one with `--path`",
+                "search for all of them at once,\neach query in its own quotes",
             ] {
                 assert!(md.contains(needle), "{platform:?} lacks {needle:?}");
             }
@@ -1010,7 +1010,7 @@ mod tests {
                 .expect("front matter")
                 .1;
             let len = body.chars().count();
-            assert!(len <= 4_500, "{platform:?}: {len} characters");
+            assert!(len <= 3_500, "{platform:?}: {len} characters");
         }
     }
 

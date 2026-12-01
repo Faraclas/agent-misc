@@ -9,7 +9,8 @@ A fast, cross-platform (Linux & Windows), Zero-MCP **Universal Tool Calling Prot
   descriptions (about 750 characters, roughly 175 tokens, with three manuals registered), including a dynamic
   `(registered manuals: ...)` list, and discover tools on demand (`utcp search` -> `utcp schema` -> `utcp call`).
   Search rows name each tool's required arguments (`* github_repos.get_repo(owner, repo)  Get a repository.`), so
-  an agent that has their values can call without reading the schema.
+  an agent that has their values can call without reading the schema. A task that needs several tools searches for
+  them in one command, each query in its own quotes (`utcp search "list builds" "get build logs"`).
 - **Per-Manual Hints:** A few words per manual (`--hint` on register/import, `utcp set-hint` / `get-hint`, Tab 1 `h`)
   appear next to its name in that description, e.g. `context7 (library and framework docs)`, so agents know what an
   unclear name is for. Hint words are searchable too (`utcp search "library docs"` finds `context7` tools).

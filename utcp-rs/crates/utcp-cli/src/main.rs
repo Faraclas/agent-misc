@@ -154,13 +154,15 @@ enum Commands {
         #[arg(long, conflicts_with = "manual")]
         tools: bool,
     },
-    /// Ranked keyword/tag search returning compact 1-line summaries by default
+    /// Ranked keyword/tag search returning compact 1-line summaries by default. Several queries, each in
+    /// its own quotes, are searched in one command: `utcp search "list builds" "get build logs"`
     Search {
-        /// Search keywords
-        query: String,
-        /// Maximum number of matches
-        #[arg(long, default_value_t = 10)]
-        limit: usize,
+        /// What to find, in a few words; each argument is one query
+        #[arg(required = true, num_args = 1..)]
+        queries: Vec<String>,
+        /// Most matches per query [default: 10 for one query, 5 each for several]
+        #[arg(long)]
+        limit: Option<usize>,
         /// Include full input/output JSON schemas in search results
         #[arg(long)]
         schemas: bool,
@@ -823,68 +825,37 @@ fn run_cli() -> Result<()> {
         }
 
         Commands::Search {
-            query,
+            queries,
             limit,
             schemas,
             json,
             staged,
         } => {
-            let started = Instant::now();
             let caller = detect_caller();
-
-            if !cli.direct {
-                if staged {
-                    utcp_core::ipc::require_daemon_feature(
-                        &paths,
-                        "search_staged",
-                        "search --staged",
-                    )?;
-                }
-                let req = IpcRequest {
-                    caller: caller.clone(),
-                    force_log: false,
-                    command: IpcCommand::Search {
-                        query: query.clone(),
-                        limit,
-                        include_schemas: schemas,
-                        staged,
-                    },
-                };
-                if let Some(resp) = try_send_ipc_sync(&paths, &req)? {
-                    return match resp {
-                        IpcResponse::Ok {
-                            data: IpcPayload::Tools(tools),
-                        } => {
-                            // A daemon of 0.2.8 or older sends no required arguments: search the
-                            // index on disk instead, so every daemon prints the same rows.
-                            let tools = if tools.iter().any(|t| t.required.is_none()) {
-                                search_tools_sync(&paths, &query, limit, schemas, staged)
-                                    .unwrap_or(tools)
-                            } else {
-                                tools
-                            };
-                            print_tool_summaries(&tools, json, schemas)?;
-                            Ok(())
-                        }
-                        IpcResponse::Error { message } => Err(anyhow!(message)),
-                        _ => Err(anyhow!("Unexpected IPC response payload")),
-                    };
-                }
+            if !cli.direct && staged {
+                utcp_core::ipc::require_daemon_feature(&paths, "search_staged", "search --staged")?;
             }
-
-            let tools = search_tools_sync(&paths, &query, limit, schemas, staged)?;
-            maybe_log_direct(
-                &paths,
-                &caller,
-                "search",
-                &query,
-                true,
-                &format!("{} hits", tools.len()),
-                started,
-                false,
-                None,
-            );
-            print_tool_summaries(&tools, json, schemas)
+            let limit = limit.unwrap_or(if queries.len() > 1 {
+                SEARCH_LIMIT_SEVERAL
+            } else {
+                SEARCH_LIMIT_ONE
+            });
+            let search = SearchRun {
+                paths: &paths,
+                caller: &caller,
+                direct: cli.direct,
+                limit,
+                schemas,
+                staged,
+            };
+            let mut results = Vec::with_capacity(queries.len());
+            for query in &queries {
+                results.push((query.as_str(), search.one(query)?));
+            }
+            if let [(_, tools)] = results.as_slice() {
+                return print_tool_summaries(tools, json, schemas);
+            }
+            print_search_groups(&results, json || schemas)
         }
 
         Commands::Schema {
@@ -2939,6 +2910,120 @@ fn print_schema(schema: &ToolSchemaDetail, view: &SchemaView) -> Result<()> {
             print_json_output(&whole, view.pretty, view.compact, view.caller)
         }
     }
+}
+
+/// Matches per query for one `utcp search` query, and for each of several.
+const SEARCH_LIMIT_ONE: usize = 10;
+/// Hermes's `tool_search` returns 5 per query by default (several queries per call, up to 7).
+const SEARCH_LIMIT_SEVERAL: usize = 5;
+
+/// One `utcp search` command: the settings every one of its queries shares.
+struct SearchRun<'a> {
+    paths: &'a UtcpPaths,
+    caller: &'a str,
+    direct: bool,
+    limit: usize,
+    schemas: bool,
+    staged: bool,
+}
+
+impl SearchRun<'_> {
+    /// One query, through the daemon when it runs (it logs the search itself), else from the index
+    /// on disk. Each query is its own daemon request, so daemons of any version answer it.
+    fn one(&self, query: &str) -> Result<Vec<ToolSummary>> {
+        let started = Instant::now();
+        let (paths, limit, schemas, staged) = (self.paths, self.limit, self.schemas, self.staged);
+        if !self.direct {
+            let req = IpcRequest {
+                caller: self.caller.to_string(),
+                force_log: false,
+                command: IpcCommand::Search {
+                    query: query.to_string(),
+                    limit,
+                    include_schemas: schemas,
+                    staged,
+                },
+            };
+            if let Some(resp) = try_send_ipc_sync(paths, &req)? {
+                return match resp {
+                    // A daemon of 0.2.8 or older sends no required arguments: search the index on
+                    // disk instead, so every daemon prints the same rows.
+                    IpcResponse::Ok {
+                        data: IpcPayload::Tools(tools),
+                    } if tools.iter().any(|t| t.required.is_none()) => Ok(search_tools_sync(
+                        paths, query, limit, schemas, staged,
+                    )
+                    .unwrap_or(tools)),
+                    IpcResponse::Ok {
+                        data: IpcPayload::Tools(tools),
+                    } => Ok(tools),
+                    IpcResponse::Error { message } => Err(anyhow!(message)),
+                    _ => Err(anyhow!("Unexpected IPC response payload")),
+                };
+            }
+        }
+        let tools = search_tools_sync(paths, query, limit, schemas, staged)?;
+        maybe_log_direct(
+            paths,
+            self.caller,
+            "search",
+            query,
+            true,
+            &format!("{} hits", tools.len()),
+            started,
+            false,
+            None,
+        );
+        Ok(tools)
+    }
+}
+
+/// `utcp search` with several queries. Text: each query's matches under its own `"query":` line, a
+/// tool already shown for an earlier query as one short `* name (above)` line (Hermes's
+/// `tool_search` likewise describes each tool once per call). JSON: `[{"query", "tools"}]`, every
+/// match in full.
+fn print_search_groups(results: &[(&str, Vec<ToolSummary>)], as_json: bool) -> Result<()> {
+    if as_json {
+        let groups: Vec<serde_json::Value> = results
+            .iter()
+            .map(|(query, tools)| serde_json::json!({ "query": query, "tools": tools }))
+            .collect();
+        println!("{}", serde_json::to_string_pretty(&groups)?);
+        return Ok(());
+    }
+    let color = color_enabled();
+    let mut shown = std::collections::HashSet::new();
+    let mut fresh = Vec::new();
+    for (_, tools) in results {
+        for t in tools {
+            if shown.insert(t.name.as_str()) {
+                fresh.push(t.clone());
+            }
+        }
+    }
+    let width = if align_columns() {
+        tool_name_width(&fresh)
+    } else {
+        0
+    };
+    shown.clear();
+    for (i, (query, tools)) in results.iter().enumerate() {
+        if i > 0 {
+            println!();
+        }
+        println!("{}:", serde_json::to_string(query)?);
+        if tools.is_empty() {
+            println!("No matching tools found.");
+        }
+        for t in tools {
+            if shown.insert(t.name.as_str()) {
+                println!("{}", tool_line(t, width, color));
+            } else {
+                println!("* {} (above)", paint(&t.name, BLUE, color));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// `list`/`search` tool rows: aligned in one column for a person at a terminal, else (an agent or a

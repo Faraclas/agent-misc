@@ -4171,6 +4171,71 @@ async fn search_through_an_older_daemon_still_names_the_required_arguments() {
     assert_eq!(through_old, direct);
 }
 
+/// Several queries in one `search`, each its own argument: a `"query":` line before each one's
+/// matches, a tool already shown as `* name (above)`, "No matching tools found." for a query without
+/// matches, 5 matches per query by default (10 for one query), `--json` as `[{"query", "tools"}]`;
+/// the same through the daemon and in direct mode.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn search_takes_several_queries() {
+    let env = IsolatedEnv::new();
+    let manual = signature_manual(&env);
+    run_ok(&env, &["register", "sig", &manual]);
+    run_ok(&env, &["register", "sig2", &manual]);
+    let queries = ["get a repository", "get a build", "get_repo", "zzqxv"];
+    let text_args = [&["search"][..], &queries, &["--limit", "1"]].concat();
+    let json_args = [&["search"][..], &queries, &["--limit", "1", "--json"]].concat();
+
+    run_ok(&env, &["daemon", "start"]);
+    let daemon_text = run_ok(&env, &text_args);
+    let daemon_json = run_ok(&env, &json_args);
+    let daemon_default = run_ok(&env, &["search", "get", "build"]);
+    run_ok(&env, &["daemon", "stop"]);
+    let text = run_ok(&env, &[&["--direct"][..], &text_args].concat());
+    let json_text = run_ok(&env, &[&["--direct"][..], &json_args].concat());
+    let default = run_ok(&env, &["--direct", "search", "get", "build"]);
+    assert_eq!(daemon_text, text);
+    assert_eq!(daemon_json, json_text);
+    assert_eq!(daemon_default, default);
+
+    let first = |name: &str| {
+        if text.contains(&format!("* sig2.{name}")) {
+            "sig2"
+        } else {
+            "sig"
+        }
+    };
+    let repo = first("get_repo(");
+    let build = first("get_build(");
+    assert_eq!(
+        text.trim_end(),
+        format!(
+            "\"get a repository\":\n* {repo}.get_repo(owner, repo)  Get a repository.\n\n\
+             \"get a build\":\n* {build}.get_build(project, buildId: integer)  Get a build.\n\n\
+             \"get_repo\":\n* {repo}.get_repo (above)\n\n\
+             \"zzqxv\":\nNo matching tools found."
+        )
+    );
+
+    let groups: Value = serde_json::from_str(&json_text).unwrap();
+    let groups = groups.as_array().unwrap();
+    assert_eq!(groups.len(), 4);
+    assert_eq!(groups[1]["query"], "get a build");
+    assert_eq!(groups[1]["tools"][0]["name"], format!("{build}.get_build"));
+    assert_eq!(
+        groups[2]["tools"][0]["name"],
+        format!("{repo}.get_repo"),
+        "full in JSON"
+    );
+    assert_eq!(groups[3]["tools"], json!([]));
+
+    // 8 tools match "get": one query shows all of them (up to 10), each of several queries 5.
+    let rows = |s: &str| s.lines().filter(|l| l.starts_with("* ")).count();
+    assert_eq!(rows(&run_ok(&env, &["--direct", "search", "get"])), 8);
+    let get_rows = default.split("\n\n").next().unwrap();
+    assert!(get_rows.starts_with("\"get\":\n"), "{default}");
+    assert_eq!(rows(get_rows), 5, "{default}");
+}
+
 /// Answers for the large-answer note: an Azure DevOps-like list over 8,000 characters, a small
 /// one, a large object, and large text.
 async fn spawn_large_answer_api() -> String {
