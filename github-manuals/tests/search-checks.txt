@@ -3,13 +3,13 @@ who am i -> github_users.get_authenticated_user | azdo_core.get_connection_data
 current user -> github_users.get_authenticated_user | azdo_core.get_connection_data
 me -> github_users.get_authenticated_user | azdo_core.get_connection_data
 repository -> github_repos.get_repo | azdo_git.get_repository
-repository details -> github_repos.get_repo | azdo_git.get_repository [known miss: vague; tools named details_for_repo match both words]
+repository details -> github_repos.get_repo | azdo_git.get_repository
 get commit -> github_repos.get_commit | azdo_git.get_commit
 pull requests -> github_issues_pulls.list_pull_requests | azdo_git.get_pull_requests
 create release -> github_repos.create_release | azdo_pipelines.create_release
 
 # GitHub
-read a file from a repository -> github_repos.get_content | github_repos.get_raw_content [known miss: no stop words, so "a" and "from" match tool names; needs rarer words to weigh more]
+read a file from a repository -> github_repos.get_content | github_repos.get_raw_content [known miss: vocabulary: the tool says "Get the contents of a file", no word for "read"]
 get file contents -> github_repos.get_content | github_repos.get_raw_content
 github repository -> github_repos.get_repo
 file contents -> github_repos.get_content
