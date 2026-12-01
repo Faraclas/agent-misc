@@ -11,10 +11,11 @@ log, packaging, CI workflow, and release tags (`<project>-vX.Y.Z`).
 A fast, cross-platform (Linux & Windows), direct **Universal Tool Calling Protocol (UTCP)** CLI (`utcp` /
 `utcp.exe`), optional `--user` local IPC daemon (`utcp daemon`), and 6-tab companion Terminal UI (`utcp ui`) in Rust.
 
-- **Zero-MCP Context Bloat:** Discovers and invokes REST APIs, WebSockets, GraphQL, SSE, local CLIs, OpenAPI specs, and
-  even wrapped third-party MCP endpoints (`utcp import-mcp`) lazily on demand (`search` -> `schema` -> `call`), plus
-  auto-compact JSON output, generic `--fields` response projection and `--where` list filters, next-page arguments
-  for paged lists, and a self-cleaning media spool.
+- **Small Context, in Any Agent:** Discovers and invokes REST APIs, WebSockets, GraphQL, SSE, local CLIs, OpenAPI
+  specs, and wrapped MCP servers (`utcp import-mcp`) on demand (`search` -> `schema` -> `call`) in any agent that can
+  run a command, whether or not its client defers MCP tools, and keeps answers small too: auto-compact JSON,
+  `--fields` response projection and `--where` list filters, next-page arguments for paged lists, and large answers
+  saved to files.
 - **Dual-Mode Execution (Standalone Direct + Optional Local Daemon):** Runs standalone out of the box with `bincode`
   page-cache lookups (`< 1 ms`), or connects to a single per-user `utcp daemon` over a `0600` Unix socket / Windows
   Named Pipe (`< 0.2 ms`) for in-memory catalogs, warm `rustls` HTTP/2 connection pools, live `reload-env` sync (the

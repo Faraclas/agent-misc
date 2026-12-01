@@ -889,11 +889,17 @@ strictly read-only until the user triggers an action.
 
 ## 8. Lazy Progressive Disclosure & Cross-Client Agent Skill (`SKILL.md`)
 
-### Lazy Context Loading & Token Budget (Why UTCP Beats Eager MCP)
+### Lazy Context Loading & Token Budget (Compared with MCP)
 
-Traditional MCP servers inject the full JSON schema of every registered tool into every agent's system prompt at
-session startup, burning thousands of tokens before the user even types a message. `utcp-rs` uses **5-stage lazy
-progressive disclosure** so an agent's context window is never polluted with unused tool definitions:
+Tool search is not part of MCP: the protocol defines `tools/list` and nothing about searching or deferring tools.
+How much of an MCP server reaches the model depends on the client, the model and the API together. A client that
+loads tools up front puts every enabled server's full tool definitions (name, description, input schema) into every
+conversation. A client can defer them instead, each in its own way. Anthropic's tool search needs all three: a model
+that supports it (Claude 4.5 and later), its Messages API, and a client that asks for it. The model then searches
+tool names, descriptions and argument names (with Anthropic's search, or the client's own through "custom tool
+search"), and only the matching tools' full definitions are loaded (five by default), where they stay for the rest
+of the conversation. `utcp-rs` discovers tools lazily in **5 stages** in any agent that can run a command,
+whatever its client supports:
 
 | Stage | What Happens | Context Cost | What Stays Hidden from Context |
 | :--- | :--- | :--- | :--- |
@@ -903,12 +909,39 @@ progressive disclosure** so an agent's context window is never polluted with unu
 | **4. Schema Inspection (`utcp schema`)** | Agent runs `utcp schema <manual.tool>` for the **single** tool it chose, loading only that tool's input JSON schema, compact, with deeper objects collapsed past about 4,000 characters (`--path` opens one). | **~250 tokens** typical (median 865 B over 1,993 tools), **~1,500 at most** (largest 5.7 KB; 81 KB before 0.2.6) | Schemas for the other 99% of registered tools, plus underlying HTTP headers, URLs, and `.env` secrets. |
 | **5. Execution (`utcp call`)** | Agent invokes `utcp call <manual.tool> '{...}'` and receives the raw JSON response payload. | **Response only** | Connection pooling, TLS handshakes, auth injection, and protocol framing. |
 
-The same 1,993 tools as MCP tool definitions would cost roughly 640k tokens in every conversation. Even so, the
-stages above are not free: until 0.2.6 the skill body was 8.9 KB and one `utcp schema` could print 81 KB, so both
-are now held to budgets that tests enforce (the body under 4,500 characters, a schema near 4,000 compact characters).
+For scale: the same 1,993 tools as MCP definitions are about 640k tokens, all of which a client that loads tools up
+front would send in every conversation; a deferring client sends only the few it loads. The stages above are not free
+either: until 0.2.6 the skill body was 8.9 KB and one `utcp schema` could print 81 KB, so both are now held to budgets
+that tests enforce (the body under 4,500 characters, a schema near 4,000 compact characters).
 
-Even with 20 manuals and 500+ tools registered on the machine, an agent pays **zero tokens** for the 499 tools it does
-not use in a given conversation.
+Deferred MCP loading and `utcp` both keep unused tools out of context. What differs is the rest:
+
+- **Answers.** Deferring covers tool definitions only; an MCP tool's answer reaches the model whole. `utcp call`
+  trims it first (`--fields`, `--where`), pages long lists (`next_page`), and saves large or binary answers to files.
+- **Definitions.** A deferred MCP tool loads its full schema. `utcp schema` collapses deep objects past about 4,000
+  characters and opens one with `--path`.
+- **Clients.** Whether and how MCP tools are deferred, and how well the client's search finds them, differs per
+  client. `utcp` is the same search in every client, and manuals can be checked against it before they go live
+  (staging).
+- **Servers.** An MCP server runs and authenticates in each client. `utcp` calls HTTP and CLI tools directly from
+  their manuals, with one store of credentials, and runs local MCP servers once, in its daemon.
+- **Prompt cache.** A client that adds tool definitions to the request's tools array mid-conversation can lose the
+  cached prompt prefix on the next request (measured in one harness: the whole prompt, a median of about 116k–237k
+  tokens, processed uncached once on GPT and Claude models). Vendor deferral appends loaded definitions inline
+  instead, and `utcp` never changes the tools array: schemas and answers arrive as command output.
+- **Round trips.** `utcp` takes more steps than a deferred MCP tool (load the skill, search, read the schema, call),
+  and every step re-sends the conversation, mostly from the prompt cache.
+
+Measured on 2026-11-30 with Microsoft's Azure DevOps MCP server (44 tools, about 20.7k tokens of definitions) in two
+clients. Adding the server to a conversation cost about 1k tokens for Claude Sonnet 5.5 and GPT-6 Luna in Copilot
+CLI (deferred), 19.5k for Gemini 4 Neon there (loaded up front), and about 0.5k in Antigravity for Claude and Gemini
+(deferred). For one small task ("count the projects", one call), MCP and `utcp` cost about the same in Copilot CLI's
+own credits (medians of three runs: Claude 4.41 against 4.76, GPT 0.24 against 0.20, Gemini 11.81 against 8.70):
+`utcp` processed more tokens, mostly cached, and MCP more uncached ones; the MCP answer alone was 4.8k tokens where
+`utcp call --fields name` returned 0.6k. A single small call is `utcp`'s least favourable case.
+
+MCP stays the better fit for tools that hold a live session or return images (a browser, desktop control), for
+clients without a shell, and where typed tool calls or per-tool approval prompts matter.
 
 ### Platform-Native Skill Rendering (`SKILL.template.md` + `utcp sync-ides`)
 

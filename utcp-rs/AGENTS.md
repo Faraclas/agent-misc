@@ -2,6 +2,14 @@
 
 Paths below are relative to this `utcp-rs/` folder unless they start with `.github/` (repository root).
 
+## Prior Art Before Design or Claims
+
+Before designing a feature that other tools also provide (tool search, ranking, schema handling, caching), or writing
+any claim about another tool or protocol (MCP, a client, a model vendor's API), find out how others do it: their
+documentation, their source code where it is open, and a measurement where a claim depends on numbers. Record what
+was found, with sources and dates, in the project notes, and base the design or the claim on it. Claims about other
+tools in this project's documentation must be ones those sources support; say what was measured, where, and when.
+
 ## Mandatory Lockstep Synchronization Rule
 
 Whenever you add, modify, or remove any CLI command, flag, IPC message, transport behavior, file path, or configuration
