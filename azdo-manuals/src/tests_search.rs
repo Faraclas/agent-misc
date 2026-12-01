@@ -47,10 +47,10 @@ fn built_in_cases_parse() {
     );
     let known: Vec<&Case> = cases.iter().filter(|c| c.known_miss.is_some()).collect();
     let known_queries: Vec<&str> = known.iter().map(|c| c.query.as_str()).collect();
-    assert_eq!(known_queries, ["repository details", "list projects"]);
-    assert_eq!(known[1].tools, names(&["azdo_core.get_projects"]));
+    assert_eq!(known_queries, ["list projects"]);
+    assert_eq!(known[0].tools, names(&["azdo_core.get_projects"]));
     assert_eq!(
-        known[1].known_miss.as_deref(),
+        known[0].known_miss.as_deref(),
         Some("Azure DevOps calls it \"Get all projects\", and search has no synonyms")
     );
     // The file is public: it names tools only, never an organization.
