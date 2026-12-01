@@ -63,6 +63,13 @@ A fast, cross-platform (Linux & Windows), Zero-MCP **Universal Tool Calling Prot
   each a separate `utcp` process with a unique input): zero errors, zero mixed-up answers.
 - **Clear Rate-Limit Errors:** A `429` (or GitHub's `403` with no requests left) becomes `rate limited by
   api.github.com (HTTP 403): retry after 1233 s (...)`, so agents wait instead of retrying into the same limit.
+- **Search Ranking Measured on Independent Queries:** whole words, field weights, word forms each manual's own text
+  links, rare words counting more than common ones (counted over the manuals, no word lists), and argument names.
+  On queries written by models that never saw a tool name it finds the right tool first for 59 to 69% and in the
+  top 5 for 85 to 90% (0.2.8: 50 to 61% and 75 to 86%). A query word no tool has gets a note, so an agent knows the
+  results match only its other words.
+- **Usage Data:** `utcp log stats` shows how agents use utcp: searches followed by a call, words searched that no tool
+  has, calls made without reading the schema, first-try success and the tools that fail most.
 - **Debug Without Disk Logging:** `utcp log recent [--failed]` shows the daemon's last 500 calls from memory, with
   the full error text of failures (secrets redacted).
 - **Secrets Stay Where You Keep Them:** Manuals store `${VAR}` placeholders only. Values come from `.env`, your shell,
@@ -161,11 +168,13 @@ utcp daemon reload-env
 # Discover, inspect, and invoke lazily (JSON answers: --fields a,b.c keeps keys, --where path=value keeps list items)
 utcp list                      # the manuals, with hints and tool counts (utcp list <manual> for its tools)
 utcp search "library docs"
+utcp search "list builds" "get build logs"   # several queries in one command
 utcp schema context7.resolve-library-id
 utcp call context7.resolve-library-id '{"libraryName": "tokio", "query": "spawn a task"}'
 
 # See recent calls and why any failed (from daemon memory; disk logging can stay off)
 utcp log recent --failed
+utcp log stats                 # how agents use utcp: first-try success, words no tool has
 
 # Local MCP servers (import-mcp --command) the daemon runs: list, restart a hung one, or stop one
 utcp daemon servers

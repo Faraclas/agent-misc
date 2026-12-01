@@ -44,10 +44,10 @@ use utcp_core::catalog::{
     batch_call_direct, build_doctor_report, call_tool_direct, deregister_manual, get_schema_sync,
     import_manual_to_file, import_mcp_manual, infer_mcp_manual_name, infer_name_from_source,
     list_tools_sync, load_env_map, manual_hints, normalize_manual_hint, refresh_manuals,
-    register_manual, reregister_manual, search_tools_sync, set_manual_hint, BatchRequestItem,
+    register_manual, reregister_manual, search_outcome_sync, set_manual_hint, BatchRequestItem,
     DeregisterOutcome, UtcpRegistryConfig,
 };
-use utcp_core::index::{ToolSchemaDetail, ToolSummary};
+use utcp_core::index::{SearchOutcome, ToolSchemaDetail, ToolSummary};
 use utcp_core::ipc::{
     manual_caller_env, notify_daemon_reload, query_daemon_status, sync_caller_env_to_daemon,
     try_send_ipc_sync, try_send_ipc_with_files, IpcCommand, IpcPayload, IpcRequest, IpcResponse,
@@ -572,6 +572,14 @@ enum LogAction {
         #[arg(long)]
         json: bool,
     },
+    /// How agents use utcp: searches with words no tool has (and which words), searches followed by a
+    /// call, calls made without reading the schema, first-try success and retries, the tools that fail
+    /// most. From the log files (logging on), else the running daemon's last 500 entries
+    Stats {
+        /// Output JSON
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -852,8 +860,14 @@ fn run_cli() -> Result<()> {
             for query in &queries {
                 results.push((query.as_str(), search.one(query)?));
             }
-            if let [(_, tools)] = results.as_slice() {
-                return print_tool_summaries(tools, json, schemas);
+            for (query, outcome) in &results {
+                let several = queries.len() > 1;
+                if let Some(note) = unknown_words_note(query, &outcome.unknown_words, several) {
+                    eprintln!("note: {note}");
+                }
+            }
+            if let [(_, outcome)] = results.as_slice() {
+                return print_tool_summaries(&outcome.tools, json, schemas);
             }
             print_search_groups(&results, json || schemas)
         }
@@ -1831,6 +1845,7 @@ fn run_cli() -> Result<()> {
                 failed,
                 json,
             } => print_recent_activity(&paths, limit, failed, json),
+            LogAction::Stats { json } => print_activity_stats(&paths, json),
         },
 
         Commands::Media { action } => match action {
@@ -2792,6 +2807,107 @@ fn daemon_log_status_line(paths: &UtcpPaths) -> Option<String> {
     ))
 }
 
+/// `utcp log stats`: [`utcp_core::activity::activity_stats`] of the log files when they hold entries (all
+/// history kept, logging on), else of the running daemon's in-memory list.
+fn print_activity_stats(paths: &UtcpPaths, json: bool) -> Result<()> {
+    let mut entries = read_recent_activity(paths, usize::MAX);
+    let mut source = "the log files";
+    if entries.is_empty() {
+        let req = IpcRequest {
+            caller: detect_caller(),
+            force_log: false,
+            command: IpcCommand::RecentActivity {
+                limit: utcp_core::ipc::RING_BUFFER_CAPACITY,
+            },
+        };
+        if let Ok(Some(IpcResponse::Ok {
+            data: IpcPayload::Activity(items),
+        })) = try_send_ipc_sync(paths, &req)
+        {
+            entries = items;
+            source = "the running daemon's last entries (turn logging on for more: utcp log on)";
+        }
+    }
+    let s = utcp_core::activity::activity_stats(&entries);
+    if json {
+        println!("{}", serde_json::to_string_pretty(&s)?);
+        return Ok(());
+    }
+    if s.entries == 0 {
+        println!("No activity recorded yet. Turn on logging to collect it: utcp log on");
+        return Ok(());
+    }
+    let pct = |n: usize, of: usize| {
+        (n * 100 + of / 2)
+            .checked_div(of)
+            .map_or_else(|| "-".to_string(), |p| format!("{p}%"))
+    };
+    let list = |items: &[(String, usize)]| {
+        items
+            .iter()
+            .map(|(k, n)| format!("{k} {n}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let day = |ts: &Option<String>| {
+        ts.as_deref()
+            .map_or("?", |t| t.get(..10).unwrap_or(t))
+            .to_string()
+    };
+    println!(
+        "Activity : {} entries, {} to {}, from {source}",
+        s.entries,
+        day(&s.first),
+        day(&s.last)
+    );
+    println!("Callers  : {}", list(&s.callers));
+    println!(
+        "Searches : {}; {} ({}) followed by a call",
+        s.searches,
+        s.searches_then_call,
+        pct(s.searches_then_call, s.searches)
+    );
+    println!(
+        "           {} ({}) had words no tool has{}",
+        s.searches_with_unknown_words,
+        pct(s.searches_with_unknown_words, s.searches),
+        if s.unknown_words.is_empty() {
+            String::new()
+        } else {
+            format!(": {}", list(&s.unknown_words))
+        }
+    );
+    println!(
+        "Calls    : {}, {} ok ({}); {} ({}) without reading the schema first; {} schema reads",
+        s.calls,
+        s.calls_ok,
+        pct(s.calls_ok, s.calls),
+        s.calls_without_schema,
+        pct(s.calls_without_schema, s.calls),
+        s.schema_reads
+    );
+    println!(
+        "           first try ok: {} of {} tools called ({}); {} fixed after a failure",
+        s.first_try_ok,
+        s.attempts,
+        pct(s.first_try_ok, s.attempts),
+        s.fixed_after_failure
+    );
+    if !s.failing_tools.is_empty() {
+        println!(
+            "Failing  : {} (see: utcp log recent --failed)",
+            list(&s.failing_tools)
+        );
+    }
+    if s.batches > 0 {
+        println!(
+            "Batches  : {}, {} with every item ok",
+            s.batches, s.batches_ok
+        );
+    }
+    Ok(())
+}
+
 fn print_recent_activity(paths: &UtcpPaths, limit: usize, failed: bool, json: bool) -> Result<()> {
     let req = IpcRequest {
         caller: detect_caller(),
@@ -2930,7 +3046,7 @@ struct SearchRun<'a> {
 impl SearchRun<'_> {
     /// One query, through the daemon when it runs (it logs the search itself), else from the index
     /// on disk. Each query is its own daemon request, so daemons of any version answer it.
-    fn one(&self, query: &str) -> Result<Vec<ToolSummary>> {
+    fn one(&self, query: &str) -> Result<SearchOutcome> {
         let started = Instant::now();
         let (paths, limit, schemas, staged) = (self.paths, self.limit, self.schemas, self.staged);
         if !self.direct {
@@ -2942,39 +3058,44 @@ impl SearchRun<'_> {
                     limit,
                     include_schemas: schemas,
                     staged,
+                    with_unknown_words: true,
                 },
             };
             if let Some(resp) = try_send_ipc_sync(paths, &req)? {
                 return match resp {
-                    // A daemon of 0.2.8 or older sends no required arguments: search the index on
-                    // disk instead, so every daemon prints the same rows.
+                    IpcResponse::Ok {
+                        data: IpcPayload::SearchResults(outcome),
+                    } => Ok(outcome),
+                    // A daemon of 0.2.8 (no required arguments) or of an older 0.2.9 build sends only the
+                    // tools: search the index on disk instead, so every daemon prints the same rows and notes.
                     IpcResponse::Ok {
                         data: IpcPayload::Tools(tools),
-                    } if tools.iter().any(|t| t.required.is_none()) => Ok(search_tools_sync(
-                        paths, query, limit, schemas, staged,
-                    )
-                    .unwrap_or(tools)),
-                    IpcResponse::Ok {
-                        data: IpcPayload::Tools(tools),
-                    } => Ok(tools),
+                    } => Ok(
+                        search_outcome_sync(paths, query, limit, schemas, staged).unwrap_or(
+                            SearchOutcome {
+                                tools,
+                                unknown_words: Vec::new(),
+                            },
+                        ),
+                    ),
                     IpcResponse::Error { message } => Err(anyhow!(message)),
                     _ => Err(anyhow!("Unexpected IPC response payload")),
                 };
             }
         }
-        let tools = search_tools_sync(paths, query, limit, schemas, staged)?;
+        let outcome = search_outcome_sync(paths, query, limit, schemas, staged)?;
         maybe_log_direct(
             paths,
             self.caller,
             "search",
             query,
             true,
-            &format!("{} hits", tools.len()),
+            &format!("{} hits", outcome.tools.len()),
             started,
             false,
-            None,
+            utcp_core::activity::unknown_words_detail(&outcome.unknown_words),
         );
-        Ok(tools)
+        Ok(outcome)
     }
 }
 
@@ -2982,11 +3103,17 @@ impl SearchRun<'_> {
 /// tool already shown for an earlier query as one short `* name (above)` line (Hermes's
 /// `tool_search` likewise describes each tool once per call). JSON: `[{"query", "tools"}]`, every
 /// match in full.
-fn print_search_groups(results: &[(&str, Vec<ToolSummary>)], as_json: bool) -> Result<()> {
+fn print_search_groups(results: &[(&str, SearchOutcome)], as_json: bool) -> Result<()> {
     if as_json {
         let groups: Vec<serde_json::Value> = results
             .iter()
-            .map(|(query, tools)| serde_json::json!({ "query": query, "tools": tools }))
+            .map(|(query, outcome)| {
+                let mut group = serde_json::json!({ "query": query, "tools": outcome.tools });
+                if !outcome.unknown_words.is_empty() {
+                    group["unknown_words"] = serde_json::json!(outcome.unknown_words);
+                }
+                group
+            })
             .collect();
         println!("{}", serde_json::to_string_pretty(&groups)?);
         return Ok(());
@@ -2994,8 +3121,8 @@ fn print_search_groups(results: &[(&str, Vec<ToolSummary>)], as_json: bool) -> R
     let color = color_enabled();
     let mut shown = std::collections::HashSet::new();
     let mut fresh = Vec::new();
-    for (_, tools) in results {
-        for t in tools {
+    for (_, outcome) in results {
+        for t in &outcome.tools {
             if shown.insert(t.name.as_str()) {
                 fresh.push(t.clone());
             }
@@ -3007,15 +3134,15 @@ fn print_search_groups(results: &[(&str, Vec<ToolSummary>)], as_json: bool) -> R
         0
     };
     shown.clear();
-    for (i, (query, tools)) in results.iter().enumerate() {
+    for (i, (query, outcome)) in results.iter().enumerate() {
         if i > 0 {
             println!();
         }
         println!("{}:", serde_json::to_string(query)?);
-        if tools.is_empty() {
+        if outcome.tools.is_empty() {
             println!("No matching tools found.");
         }
-        for t in tools {
+        for t in &outcome.tools {
             if shown.insert(t.name.as_str()) {
                 println!("{}", tool_line(t, width, color));
             } else {
@@ -3024,6 +3151,33 @@ fn print_search_groups(results: &[(&str, Vec<ToolSummary>)], as_json: bool) -> R
         }
     }
     Ok(())
+}
+
+/// The note for query words no tool has: the results can only match the other words, so the catalog may not
+/// do this (Hermes's `tool_search` likewise says what to try when nothing matches). `None` when every word
+/// matched something.
+fn unknown_words_note(query: &str, unknown: &[String], several: bool) -> Option<String> {
+    let quoted: Vec<String> = unknown.iter().map(|w| format!("\"{w}\"")).collect();
+    let (words, other) = match quoted.as_slice() {
+        [] => return None,
+        [one] => (one.clone(), "another word for it"),
+        [rest @ .., last] => (
+            format!("{} or {last}", rest.join(", ")),
+            "other words for them",
+        ),
+    };
+    let which = if several {
+        format!(
+            " (query {})",
+            serde_json::to_string(query).unwrap_or_default()
+        )
+    } else {
+        String::new()
+    };
+    Some(format!(
+        "no tool mentions {words}{which}, so these results match only the other words. Try {other}, or \
+         check the manuals with: utcp list"
+    ))
 }
 
 /// `list`/`search` tool rows: aligned in one column for a person at a terminal, else (an agent or a

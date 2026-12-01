@@ -53,6 +53,7 @@ MCP servers. A change you make here changes them for all agents.
 {{BIN_NAME}} set-hint <name> '<few words>'       # add or change a hint (get-hint [<name>] shows them)
 {{BIN_NAME}} list                                # the manuals, their tool counts and hints
 {{BIN_NAME}} log recent --failed                 # recent failed calls with their full errors
+{{BIN_NAME}} log stats                           # first-try success, failing tools, searched words no tool has
 {{BIN_NAME}} daemon servers                      # local MCP servers: state, PID, uptime, restarts
 {{BIN_NAME}} daemon restart-server <name>        # fix a hung local MCP server
 {{BIN_NAME}} daemon stop-server <name>           # stop it until the next call starts it again

@@ -74,6 +74,10 @@ pub enum IpcCommand {
         /// Search as if every staged manual were promoted (feature `search_staged`).
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         staged: bool,
+        /// Answer with [`IpcPayload::SearchResults`] (the matches and the query words no tool has) instead of
+        /// [`IpcPayload::Tools`]. Daemons of 0.2.8 and older ignore it and send `Tools`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        with_unknown_words: bool,
     },
     Schema {
         target: String,
@@ -142,6 +146,7 @@ pub enum IpcPayload {
     },
     ShuttingDown,
     Tools(Vec<ToolSummary>),
+    SearchResults(crate::index::SearchOutcome),
     Schema(ToolSchemaDetail),
     CallResult(Value),
     BatchResults(Vec<BatchResultItem>),
@@ -756,20 +761,22 @@ impl DaemonServerState {
                 limit,
                 include_schemas,
                 staged,
+                with_unknown_words,
             } => {
-                let results = {
+                let outcome = {
                     let guard = self.catalog.read().await;
                     if staged {
-                        guard.index.search_with_staged(
+                        guard.index.search_with_staged_outcome(
                             &guard.staged_index,
                             &query,
                             limit,
                             include_schemas,
                         )
                     } else {
-                        guard.index.search(&query, limit, include_schemas)
+                        guard.index.search_outcome(&query, limit, include_schemas)
                     }
                 };
+                let results = &outcome.tools;
                 self.record_activity(
                     ActivityEntry {
                         timestamp: Utc::now().to_rfc3339(),
@@ -780,13 +787,17 @@ impl DaemonServerState {
                         ok: true,
                         status: format!("{} hits", results.len()),
                         latency_ms: started.elapsed().as_secs_f64() * 1000.0,
-                        detail: None,
+                        detail: crate::activity::unknown_words_detail(&outcome.unknown_words),
                     },
                     force_log,
                 )
                 .await;
                 IpcResponse::Ok {
-                    data: IpcPayload::Tools(results),
+                    data: if with_unknown_words {
+                        IpcPayload::SearchResults(outcome)
+                    } else {
+                        IpcPayload::Tools(outcome.tools)
+                    },
                 }
             }
             IpcCommand::Schema { target, staged } => {

@@ -6,9 +6,9 @@ use std::fs;
 
 /// Format tag at the start of `search_index.bin`. Bump it whenever the layout or the meaning of a field changes (`4`:
 /// precomputed [`SearchWords`] replace the lowercased `search_blob`; `5`: `read_only`, `SearchWords::name_alt`, no
-/// repeated words; `6`: [`IndexedTool::required`]): a file with another tag is treated as missing and rebuilt from the
+/// repeated words; `6`: [`IndexedTool::required`]; `7`: [`SearchWords::args`]): a file with another tag is treated as missing and rebuilt from the
 /// registry instead of failing to decode or giving stale results.
-pub const SEARCH_INDEX_MAGIC: [u8; 8] = *b"UTCPIDX6";
+pub const SEARCH_INDEX_MAGIC: [u8; 8] = *b"UTCPIDX7";
 
 /// Compact pre-computed binary catalog stored in `search_index.bin` via `bincode`
 /// so `utcp list`, `utcp search`, and `utcp schema` execute synchronously in microseconds.
@@ -18,6 +18,57 @@ pub struct SearchIndex {
     pub built_at_unix_ms: u64,
     pub manuals: Vec<IndexedManual>,
     pub tools: Vec<IndexedTool>,
+    /// How many tools have each word ([`count_words`]), sorted by word: the rare-word weights and the unknown
+    /// words of a search, counted once when the index is built instead of on every query.
+    pub word_counts: Vec<WordCount>,
+}
+
+/// One word of [`SearchIndex::word_counts`].
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct WordCount {
+    pub word: String,
+    /// Tools with the word in any searchable field (an IDF document count).
+    pub tools: u32,
+    /// Some tool has it in its name or first sentence, where a longer query word may match its start.
+    pub head: bool,
+}
+
+/// [`SearchIndex::word_counts`] of `tools`.
+pub fn count_words<'a>(tools: impl IntoIterator<Item = &'a IndexedTool>) -> Vec<WordCount> {
+    use std::collections::{BTreeMap, BTreeSet};
+    let mut counts: BTreeMap<&str, (u32, bool)> = BTreeMap::new();
+    for t in tools {
+        let w = &t.words;
+        let mut seen: BTreeSet<&str> = BTreeSet::new();
+        for word in [
+            &w.name,
+            &w.summary,
+            &w.description,
+            &w.manual,
+            &w.meta,
+            &w.args,
+        ]
+        .into_iter()
+        .flat_map(|f| each(f))
+        .chain(alt_forms(&w.name_alt).map(|(alt, _)| alt))
+        {
+            seen.insert(word);
+        }
+        for word in seen {
+            counts.entry(word).or_default().0 += 1;
+        }
+        for word in each(&w.name).chain(each(&w.summary)) {
+            counts.entry(word).or_default().1 = true;
+        }
+    }
+    counts
+        .into_iter()
+        .map(|(word, (tools, head))| WordCount {
+            word: word.to_string(),
+            tools,
+            head,
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -60,6 +111,23 @@ pub struct IndexedTool {
     /// `utcp search` shows after the name.
     #[serde(default)]
     pub required: Vec<RequiredArgument>,
+    /// The summed rarity weights of the words of the tool name and of the first sentence ([`fill_cover_weights`]):
+    /// the query-independent half of the coverage in [`score`], computed when the index is built.
+    #[serde(default)]
+    pub cover_weights: [f64; 2],
+}
+
+/// Fills every tool's [`IndexedTool::cover_weights`] from `counts` (the [`count_words`] of exactly these tools).
+pub fn fill_cover_weights(tools: &mut [IndexedTool], counts: &[WordCount]) {
+    let n = tools.len();
+    for t in tools.iter_mut() {
+        t.cover_weights = cover_weights(&t.words, n, counts);
+    }
+}
+
+fn cover_weights(w: &SearchWords, n: usize, counts: &[WordCount]) -> [f64; 2] {
+    let sum = |field: &str| each(field).map(|x| word_weight(n, counts, x)).sum();
+    [sum(&w.name), sum(&w.summary)]
 }
 
 /// A tool's searchable words, as [`words`] splits them. Each field is one string of words separated by
@@ -80,6 +148,31 @@ pub struct SearchWords {
     /// sorted. Filled by [`link_word_forms`].
     #[serde(default)]
     pub name_alt: String,
+    /// Words of the input argument names (top level, and the fields of a `body` object); sorted, no repeats.
+    #[serde(default)]
+    pub args: String,
+}
+
+/// The words of a tool's argument names for [`SearchWords::args`]: the top-level input properties and the
+/// properties of a `body` object, split like every other field (`searchCriteria.reviewerId` gives `search`,
+/// `criteria`, `reviewer`, `id`).
+pub fn argument_words(inputs: &serde_json::Value) -> String {
+    let mut out = Vec::new();
+    let props = inputs
+        .get("properties")
+        .and_then(serde_json::Value::as_object);
+    for (name, schema) in props.into_iter().flatten() {
+        out.extend(words(name));
+        if name == "body" {
+            let body = schema
+                .get("properties")
+                .and_then(serde_json::Value::as_object);
+            for inner in body.into_iter().flatten().map(|(k, _)| k) {
+                out.extend(words(inner));
+            }
+        }
+    }
+    sorted_set(out)
 }
 
 impl SearchWords {
@@ -92,6 +185,7 @@ impl SearchWords {
             manual: sorted_set(words(manual)),
             meta: sorted_set(words(&meta)),
             name_alt: String::new(),
+            args: String::new(),
         }
     }
 }
@@ -220,6 +314,17 @@ pub struct ToolSummary {
     pub required: Option<Vec<RequiredArgument>>,
 }
 
+/// A search's matches plus the query words no tool has ([`SearchIndex::search_outcome`]).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SearchOutcome {
+    pub tools: Vec<ToolSummary>,
+    /// Query words that match no tool at all, not even as the start of a word: the results can only match the
+    /// query's other words, so the catalog may not do what was asked. Empty for exact and `<manual>.<prefix>`
+    /// queries.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unknown_words: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ToolSchemaDetail {
     pub name: String,
@@ -238,6 +343,7 @@ impl Default for SearchIndex {
             built_at_unix_ms: 0,
             manuals: Vec::new(),
             tools: Vec::new(),
+            word_counts: Vec::new(),
         }
     }
 }
@@ -325,14 +431,60 @@ impl SearchIndex {
             .map(|t| (t, false))
             .chain(staged.tools.iter().map(|t| (t, true)))
             .collect();
-        rank(&tools, query, limit, include_schemas)
+        let counts = count_words(tools.iter().map(|(t, _)| *t));
+        rank(&tools, &counts, false, query, limit, include_schemas).tools
+    }
+
+    /// [`Self::search_with_staged`] with the query words no tool has.
+    pub fn search_with_staged_outcome(
+        &self,
+        staged: &SearchIndex,
+        query: &str,
+        limit: usize,
+        include_schemas: bool,
+    ) -> SearchOutcome {
+        let staged_manuals: std::collections::HashSet<&str> = staged
+            .tools
+            .iter()
+            .map(|t| t.manual_name.as_str())
+            .collect();
+        let tools: Vec<(&IndexedTool, bool)> = self
+            .tools
+            .iter()
+            .filter(|t| !staged_manuals.contains(t.manual_name.as_str()))
+            .map(|t| (t, false))
+            .chain(staged.tools.iter().map(|t| (t, true)))
+            .collect();
+        let counts = count_words(tools.iter().map(|(t, _)| *t));
+        rank(&tools, &counts, false, query, limit, include_schemas)
     }
 
     /// Ranked keyword/tag search returning compact 1-line summaries by default,
     /// or full JSON schemas when `include_schemas == true`.
     pub fn search(&self, query: &str, limit: usize, include_schemas: bool) -> Vec<ToolSummary> {
+        self.search_outcome(query, limit, include_schemas).tools
+    }
+
+    /// [`Self::search`] with the query words no tool has.
+    pub fn search_outcome(
+        &self,
+        query: &str,
+        limit: usize,
+        include_schemas: bool,
+    ) -> SearchOutcome {
         let tools: Vec<(&IndexedTool, bool)> = self.tools.iter().map(|t| (t, false)).collect();
-        rank(&tools, query, limit, include_schemas)
+        if self.word_counts.is_empty() && !self.tools.is_empty() {
+            let counts = count_words(&self.tools);
+            return rank(&tools, &counts, false, query, limit, include_schemas);
+        }
+        rank(
+            &tools,
+            &self.word_counts,
+            true,
+            query,
+            limit,
+            include_schemas,
+        )
     }
 
     /// Retrieve exact JSON input/output schema for a single tool (`<manual>.<tool>` or unambiguous `<tool>`).
@@ -394,19 +546,29 @@ impl SearchIndex {
 }
 
 /// Score `tools` (each with whether it is staged) against `query`; see [`SearchIndex::search`].
+/// `counted`: `counts` are the index's own, so each tool's [`IndexedTool::cover_weights`] hold; otherwise (a
+/// staged search, an index built without counts) they are computed here.
 fn rank(
     tools: &[(&IndexedTool, bool)],
+    counts: &[WordCount],
+    counted: bool,
     query: &str,
     limit: usize,
     include_schemas: bool,
-) -> Vec<ToolSummary> {
+) -> SearchOutcome {
+    let outcome = |tools: Vec<ToolSummary>| SearchOutcome {
+        tools,
+        unknown_words: Vec::new(),
+    };
     let q_trim = query.trim().to_ascii_lowercase();
     if q_trim.is_empty() {
-        return tools
-            .iter()
-            .take(limit)
-            .map(|&(t, staged)| SearchIndex::to_summary(t, staged, include_schemas))
-            .collect();
+        return outcome(
+            tools
+                .iter()
+                .take(limit)
+                .map(|&(t, staged)| SearchIndex::to_summary(t, staged, include_schemas))
+                .collect(),
+        );
     }
 
     // If the query is a single qualified `<manual>.<tool_prefix>` token (no whitespace),
@@ -435,11 +597,13 @@ fn rank(
                     .collect();
 
                 scoped.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| tie_break(a.1, b.1)));
-                return scoped
-                    .into_iter()
-                    .take(limit)
-                    .map(|(_, t, staged)| SearchIndex::to_summary(t, staged, include_schemas))
-                    .collect();
+                return outcome(
+                    scoped
+                        .into_iter()
+                        .take(limit)
+                        .map(|(_, t, staged)| SearchIndex::to_summary(t, staged, include_schemas))
+                        .collect(),
+                );
             }
         }
     }
@@ -452,20 +616,60 @@ fn rank(
         }
     }
     if terms.is_empty() {
-        return Vec::new();
+        return outcome(Vec::new());
     }
 
+    let weights = term_weights(tools.len(), counts, &terms);
+    let n = tools.len();
+    let weight = |word: &str| word_weight(n, counts, word);
+    let cover = |tool: &IndexedTool| {
+        if counted {
+            tool.cover_weights
+        } else {
+            cover_weights(&tool.words, n, counts)
+        }
+    };
     let mut scored: Vec<(f64, &IndexedTool, bool)> = tools
         .iter()
-        .filter_map(|&(tool, staged)| score(tool, &q_trim, &terms).map(|s| (s, tool, staged)))
+        .filter_map(|&(tool, staged)| {
+            score(tool, &q_trim, &terms, &weights, &weight, &cover).map(|s| (s, tool, staged))
+        })
         .collect();
 
     scored.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| tie_break(a.1, b.1)));
 
-    scored
-        .into_iter()
-        .take(limit)
-        .map(|(_, t, staged)| SearchIndex::to_summary(t, staged, include_schemas))
+    let exact = scored.first().is_some_and(|s| s.0 >= 1e9);
+    SearchOutcome {
+        tools: scored
+            .into_iter()
+            .take(limit)
+            .map(|(_, t, staged)| SearchIndex::to_summary(t, staged, include_schemas))
+            .collect(),
+        unknown_words: if exact {
+            Vec::new()
+        } else {
+            unknown_words(counts, &terms)
+        },
+    }
+}
+
+/// The `terms` no tool matches in any way [`score`] counts: no tool has the word, and (for words of 4+
+/// characters) no name or first-sentence word starts with it.
+fn unknown_words(counts: &[WordCount], terms: &[String]) -> Vec<String> {
+    terms
+        .iter()
+        .filter(|term| {
+            let at = counts.partition_point(|c| c.word.as_str() < term.as_str());
+            let rest = &counts[at..];
+            let known = rest.first().is_some_and(|c| &c.word == *term)
+                || term.chars().count() >= 4
+                    && rest
+                        .iter()
+                        .take_while(|c| c.word.starts_with(term.as_str()))
+                        .any(|c| c.head);
+            !known
+        })
+        .cloned()
         .collect()
 }
 
@@ -477,21 +681,52 @@ fn tie_break(a: &IndexedTool, b: &IndexedTool) -> std::cmp::Ordering {
         .then_with(|| a.qualified_name.cmp(&b.qualified_name))
 }
 
+/// How much each query word counts: its inverse document frequency among the `n` tools being searched,
+/// `ln(1 + N/df) / ln(1 + N)` (df of them with the word anywhere, from [`count_words`]; 1 for a word in one tool,
+/// near 0 for a word in every tool). Rare words decide the ranking and common ones ("a", "in", "list",
+/// "project") weigh little, without a word list: the counts come from the manuals themselves, so they hold for
+/// any language and catalog. A staged search counts the staged manuals.
+fn term_weights(n: usize, counts: &[WordCount], terms: &[String]) -> Vec<f64> {
+    terms
+        .iter()
+        .map(|term| word_weight(n, counts, term))
+        .collect()
+}
+
+/// One word's weight for [`term_weights`] and the coverage in [`score`].
+fn word_weight(n: usize, counts: &[WordCount], word: &str) -> f64 {
+    let n = n.max(1) as f64;
+    let df = counts
+        .binary_search_by(|c| c.word.as_str().cmp(word))
+        .map_or(0, |i| counts[i].tools)
+        .max(1) as f64;
+    (1.0 + n / df).ln() / (1.0 + n).ln()
+}
+
 /// How well `tool` answers a query (`None`: no query word matched). `query` is the trimmed, lowercased query,
 /// `terms` its [`words`] (no repeats).
 ///
 /// An exact tool or qualified name wins outright. Otherwise each term scores where it matches best: a word of
 /// the manual name 8 (10 when the tool name has it too), of the tool name 10, another form of a tool-name word
 /// that the manual uses 9 ([`link_word_forms`]: `repository` for `get_repo`), of the first sentence 6, of the
-/// tags or hint 3, of the rest of the description 1, or the start of a name or first-sentence word (terms of 4+
-/// characters) 2, so `invoice` finds `invoices`. Words otherwise match whole: `id` never matches `validate`,
-/// `port` never matches `report`. The total is scaled by the share of terms that matched, then precision is
-/// added: up to 6 for how much of the tool name the query covers (each word once; another form counts), up to 4
-/// for the first sentence, and 8 more when
-/// the query's words are exactly the first sentence's words (order and repeats ignored), so `get a repository`
+/// tags or hint 3, of the rest of the description 1, the start of a name or first-sentence word (terms of 4+
+/// characters) 2, so `invoice` finds `invoices`, or an argument name 1 (`reviewer` finds the tool with a
+/// `searchCriteria.reviewerId` filter). Words otherwise match whole: `id` never matches `validate`, `port` never
+/// matches `report`. Each term's points are multiplied by its weight ([`term_weights`]: rare words count more).
+/// The total is scaled by the share of terms that matched, then precision is added: up to 6 for how much of the
+/// tool name the query covers and up to 4 for the first sentence (each word once, weighed by its rarity, so a
+/// tool loses little for common words the query leaves out; another form counts), and 8 more when the query's
+/// words are exactly the first sentence's words (order and repeats ignored), so `get a repository`
 /// finds the tool whose first sentence is "Get a repository." before tools that merely have `repository` in
 /// their names. Callers break ties by the shorter qualified name.
-fn score(tool: &IndexedTool, query: &str, terms: &[String]) -> Option<f64> {
+fn score(
+    tool: &IndexedTool,
+    query: &str,
+    terms: &[String],
+    weights: &[f64],
+    weight: &dyn Fn(&str) -> f64,
+    cover: &dyn Fn(&IndexedTool) -> [f64; 2],
+) -> Option<f64> {
     if tool.qualified_name.eq_ignore_ascii_case(query) || tool.tool_name.eq_ignore_ascii_case(query)
     {
         return Some(1e9);
@@ -499,7 +734,7 @@ fn score(tool: &IndexedTool, query: &str, terms: &[String]) -> Option<f64> {
     let w = &tool.words;
     let mut total = 0.0;
     let mut matched = 0usize;
-    for term in terms {
+    for (term, weight) in terms.iter().zip(weights) {
         let term = term.as_str();
         let points = if has(&w.manual, term) {
             if has(&w.name, term) {
@@ -523,10 +758,12 @@ fn score(tool: &IndexedTool, query: &str, terms: &[String]) -> Option<f64> {
                 .any(|x| x.starts_with(term))
         {
             2.0
+        } else if has(&w.args, term) {
+            1.0
         } else {
             continue;
         };
-        total += points;
+        total += points * weight;
         matched += 1;
     }
     if matched == 0 {
@@ -537,17 +774,18 @@ fn score(tool: &IndexedTool, query: &str, terms: &[String]) -> Option<f64> {
         terms.iter().any(|t| t == x)
             || alt_forms(&w.name_alt).any(|(alt, word)| word == x && terms.iter().any(|t| t == alt))
     };
-    let coverage = |field: &str| {
-        let (asked, all) = each(field).fold((0usize, 0usize), |(asked, all), x| {
-            (asked + usize::from(asked_for(x)), all + 1)
-        });
-        if all == 0 {
+    // The share of a field's words the query asks for, each word weighed by its rarity, so a tool loses
+    // little for common words the query leaves out ("for", "repo") and much for rare ones ("events").
+    let coverage = |field: &str, all: f64| {
+        let asked: f64 = each(field).filter(|x| asked_for(x)).map(weight).sum();
+        if all == 0.0 {
             0.0
         } else {
-            asked as f64 / all as f64
+            asked / all
         }
     };
-    total += 6.0 * coverage(&w.name) + 4.0 * coverage(&w.summary);
+    let [name_all, summary_all] = cover(tool);
+    total += 6.0 * coverage(&w.name, name_all) + 4.0 * coverage(&w.summary, summary_all);
     let summary_is_query = !w.summary.is_empty()
         && each(&w.summary).all(|x| terms.iter().any(|t| t == x))
         && terms.iter().all(|t| has(&w.summary, t));
@@ -574,12 +812,16 @@ mod tests {
             words: SearchWords::new(manual, name, desc, &[], ""),
             read_only: false,
             required: Vec::new(),
+            cover_weights: [0.0; 2],
         }
     }
 
     fn index_of(mut tools: Vec<IndexedTool>) -> SearchIndex {
         link_word_forms(&mut tools);
+        let word_counts = count_words(&tools);
+        fill_cover_weights(&mut tools, &word_counts);
         SearchIndex {
+            word_counts,
             tools,
             ..SearchIndex::default()
         }
@@ -631,6 +873,7 @@ mod tests {
                 sample_tool("d2", "validate", "Validate diagram source"),
                 sample_tool("d2", "themes", "List available theme IDs"),
             ],
+            word_counts: vec![],
         };
 
         // Exact qualified query ONLY matches context7.resolve-library-id (never d2.validate!)
@@ -662,6 +905,101 @@ mod tests {
             .into_iter()
             .map(|t| t.name)
             .collect()
+    }
+
+    /// A word most tools share ("get", "in", "project") weighs little and a rare one ("teams") much, so for
+    /// `get teams in project` the one tool about teams ranks above every tool that matches only the common words,
+    /// although those match more of the query. The weights come from the catalog searched, not from a word list.
+    #[test]
+    fn rare_query_words_count_more_than_common_ones() {
+        let mut tools = vec![sample_tool("org", "get_teams", "Get a list of teams.")];
+        for (i, thing) in [
+            "builds",
+            "boards",
+            "feeds",
+            "wikis",
+            "queries",
+            "pipelines",
+            "repos",
+        ]
+        .iter()
+        .enumerate()
+        {
+            tools.push(sample_tool(
+                "org",
+                &format!("get_project_{thing}"),
+                &format!("Get the {thing} in a project (number {i})."),
+            ));
+        }
+        let idx = index_of(tools);
+        assert_eq!(names(&idx, "get teams in project")[0], "org.get_teams");
+    }
+
+    /// The word counts and coverage weights stored in the index rank exactly like counting on the fly (as a
+    /// staged search does), and the unknown words are the same.
+    #[test]
+    fn stored_word_counts_rank_like_counting_on_the_fly() {
+        let stored = index_of(vec![
+            sample_tool("gh", "list_issues_for_repo", "List repository issues."),
+            sample_tool("gh", "list_issue_events", "List issue events."),
+            sample_tool("gh", "get_repo", "Get a repository."),
+            sample_tool("ado", "get_teams", "Get a list of teams."),
+            sample_tool(
+                "ado",
+                "get_project_teams_by_category",
+                "Get teams in a project by category.",
+            ),
+        ]);
+        let mut counted_here = stored.clone();
+        counted_here.word_counts.clear();
+        for t in &mut counted_here.tools {
+            t.cover_weights = [0.0; 2];
+        }
+        for query in [
+            "list issues",
+            "get a repository",
+            "teams in a project",
+            "repo events slack",
+        ] {
+            let a = stored.search_outcome(query, 10, false);
+            let b = counted_here.search_outcome(query, 10, false);
+            let names =
+                |o: &SearchOutcome| o.tools.iter().map(|t| t.name.clone()).collect::<Vec<_>>();
+            assert_eq!(names(&a), names(&b), "{query}");
+            assert_eq!(a.unknown_words, b.unknown_words, "{query}");
+        }
+        assert_eq!(
+            stored
+                .search_outcome("repo events slack", 10, false)
+                .unknown_words,
+            ["slack"]
+        );
+        let empty = SearchIndex::default();
+        assert_eq!(
+            empty.search_outcome("anything", 10, false).unknown_words,
+            ["anything"]
+        );
+    }
+
+    /// Argument names are searched (1 point, like the description): `pull requests by reviewer` finds the list
+    /// with a `searchCriteria.reviewerId` filter first, and `creator` finds a `body` field.
+    #[test]
+    fn argument_names_are_searched() {
+        let mut filtered = sample_tool("git", "get_pull_requests", "Get pull requests.");
+        filtered.words.args = argument_words(&serde_json::json!({"properties": {
+            "project": {}, "searchCriteria.reviewerId": {}, "body": {"properties": {"creatorId": {}}}}}));
+        assert_eq!(
+            filtered.words.args,
+            "body creator criteria id project reviewer search"
+        );
+        let idx = index_of(vec![
+            filtered,
+            sample_tool("git", "get_pull_request", "Get one pull request."),
+            sample_tool("git", "add_reviewer", "Add a reviewer to a pull request."),
+        ]);
+        let hits = names(&idx, "pull requests by reviewer");
+        assert_eq!(hits[0], "git.get_pull_requests", "{hits:?}");
+        assert_eq!(names(&idx, "creator"), ["git.get_pull_requests"]);
     }
 
     /// Words match whole: `port` never matches `report`, `get` never matches `target`. A term of 4+ letters
@@ -947,6 +1285,7 @@ mod tests {
             built_at_unix_ms: 1,
             manuals: vec![manual("a", &["A_KEY", "SHARED"]), manual("b", &["SHARED"])],
             tools: vec![],
+            word_counts: vec![],
         };
         idx.save_to_disk(&paths).unwrap();
         let loaded = SearchIndex::load_from_disk(&paths).unwrap().unwrap();

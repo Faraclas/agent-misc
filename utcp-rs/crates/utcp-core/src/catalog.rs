@@ -2119,13 +2119,14 @@ pub(crate) fn build_index(
                 serde_json::to_string(&t.inputs).unwrap_or_else(|_| r#"{"type":"object"}"#.into());
             let output_schema_json =
                 serde_json::to_string(&t.outputs).unwrap_or_else(|_| r#"{"type":"object"}"#.into());
-            let words = SearchWords::new(
+            let mut words = SearchWords::new(
                 name,
                 &t.name,
                 &t.description,
                 &t.tags,
                 entry.hint.as_deref().unwrap_or_default(),
             );
+            words.args = crate::index::argument_words(&t.inputs);
 
             let read_only = t
                 .tool_call_template
@@ -2151,6 +2152,7 @@ pub(crate) fn build_index(
                 words,
                 read_only,
                 required: crate::arguments::required_arguments(&t.inputs, &t.provider),
+                cover_weights: [0.0; 2],
             });
         }
 
@@ -2158,6 +2160,8 @@ pub(crate) fn build_index(
     }
 
     crate::index::link_word_forms(&mut tools);
+    let word_counts = crate::index::count_words(&tools);
+    crate::index::fill_cover_weights(&mut tools, &word_counts);
 
     let built_at_unix_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -2168,6 +2172,7 @@ pub(crate) fn build_index(
         magic: SEARCH_INDEX_MAGIC,
         built_at_unix_ms,
         manuals,
+        word_counts,
         tools,
     }
 }
@@ -2225,6 +2230,22 @@ pub fn search_tools_sync(
         return Ok(idx.search_with_staged(&staged_idx, query, limit, include_schemas));
     }
     Ok(idx.search(query, limit, include_schemas))
+}
+
+/// [`search_tools_sync`] with the query words no tool has.
+pub fn search_outcome_sync(
+    paths: &UtcpPaths,
+    query: &str,
+    limit: usize,
+    include_schemas: bool,
+    staged: bool,
+) -> Result<crate::index::SearchOutcome> {
+    let idx = load_or_build_index_sync(paths)?;
+    if staged {
+        let staged_idx = crate::staging::staged_index(paths)?;
+        return Ok(idx.search_with_staged_outcome(&staged_idx, query, limit, include_schemas));
+    }
+    Ok(idx.search_outcome(query, limit, include_schemas))
 }
 
 pub fn get_schema_sync(paths: &UtcpPaths, target: &str, staged: bool) -> Result<ToolSchemaDetail> {

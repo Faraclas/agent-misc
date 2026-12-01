@@ -32,6 +32,14 @@ pub struct ActivityEntry {
     pub detail: Option<String>,
 }
 
+/// Prefix of a search entry's `detail` that lists the query words no tool has (`utcp log stats` counts them).
+pub const UNKNOWN_WORDS_PREFIX: &str = "unknown words: ";
+
+/// A search entry's `detail`: the query words no tool has, or `None` when every word matched something.
+pub fn unknown_words_detail(words: &[String]) -> Option<String> {
+    (!words.is_empty()).then(|| format!("{UNKNOWN_WORDS_PREFIX}{}", words.join(", ")))
+}
+
 fn is_secret_env_key(key: &str) -> bool {
     let k = key.to_ascii_uppercase();
     [
@@ -225,6 +233,153 @@ fn read_jsonl_file(path: &Path, out: &mut Vec<ActivityEntry>) {
     }
 }
 
+/// How agents use utcp, from activity entries (`utcp log stats`): whether searches find words the manuals have,
+/// how often a search leads to a call, how often a call works the first time, and whether agents read the
+/// schema before calling. Entries are grouped per caller (`copilot`, `zed`, ...); a later entry links to an
+/// earlier one of the same caller only within [`STATS_LINK_SECS`].
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct ActivityStats {
+    pub entries: usize,
+    pub first: Option<String>,
+    pub last: Option<String>,
+    /// Entries per caller, most first.
+    pub callers: Vec<(String, usize)>,
+    pub searches: usize,
+    /// Searches with a query word no tool has ([`UNKNOWN_WORDS_PREFIX`]).
+    pub searches_with_unknown_words: usize,
+    /// Those words with how often they were searched, most first (at most 20).
+    pub unknown_words: Vec<(String, usize)>,
+    /// Searches the same caller followed with a `call` or `batch`.
+    pub searches_then_call: usize,
+    pub schema_reads: usize,
+    /// `call` entries (not dry runs or staged calls).
+    pub calls: usize,
+    pub calls_ok: usize,
+    /// Calls with no `schema` read of that tool by the same caller before them.
+    pub calls_without_schema: usize,
+    /// Attempts at a tool: a call, plus the caller's calls of the same tool that follow a failure of it.
+    pub attempts: usize,
+    /// Attempts whose first call worked.
+    pub first_try_ok: usize,
+    /// Attempts whose first call failed and a later one worked.
+    pub fixed_after_failure: usize,
+    /// Tools with the most failed calls, most first (at most 10).
+    pub failing_tools: Vec<(String, usize)>,
+    pub batches: usize,
+    pub batches_ok: usize,
+}
+
+/// How far apart (seconds) two entries of one caller may be and still be linked: a search to the call it led
+/// to, a schema read to its call, a failed call to its retry.
+pub const STATS_LINK_SECS: i64 = 30 * 60;
+
+/// [`ActivityStats`] of `entries` (any order).
+pub fn activity_stats(entries: &[ActivityEntry]) -> ActivityStats {
+    use std::collections::BTreeMap;
+    let time = |e: &ActivityEntry| {
+        chrono::DateTime::parse_from_rfc3339(&e.timestamp)
+            .map(|t| t.timestamp())
+            .unwrap_or(0)
+    };
+    let instant = |e: &ActivityEntry| {
+        chrono::DateTime::parse_from_rfc3339(&e.timestamp)
+            .map(|t| (t.timestamp(), t.timestamp_subsec_nanos()))
+            .unwrap_or_default()
+    };
+    let mut sorted: Vec<&ActivityEntry> = entries.iter().collect();
+    sorted.sort_by_key(|e| instant(e));
+    let top = |counts: BTreeMap<String, usize>, n: usize| {
+        let mut v: Vec<(String, usize)> = counts.into_iter().collect();
+        v.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        v.truncate(n);
+        v
+    };
+    let mut s = ActivityStats {
+        entries: sorted.len(),
+        first: sorted.first().map(|e| e.timestamp.clone()),
+        last: sorted.last().map(|e| e.timestamp.clone()),
+        ..ActivityStats::default()
+    };
+    let mut callers = BTreeMap::new();
+    let mut unknown = BTreeMap::new();
+    let mut failing = BTreeMap::new();
+    // Per caller: when it last searched (not yet followed by a call), read each tool's schema, and the open
+    // attempt at each tool (when its last call was, and whether the attempt began with a failure).
+    let mut open_search: HashMap<&str, i64> = HashMap::new();
+    let mut schema_at: HashMap<(&str, &str), i64> = HashMap::new();
+    let mut attempt: HashMap<(&str, &str), (i64, bool, bool)> = HashMap::new();
+    for e in &sorted {
+        let at = time(e);
+        let caller = e.caller.as_str();
+        *callers.entry(e.caller.clone()).or_insert(0) += 1;
+        match e.command.as_str() {
+            "search" => {
+                s.searches += 1;
+                if let Some(words) = e
+                    .detail
+                    .as_deref()
+                    .and_then(|d| d.strip_prefix(UNKNOWN_WORDS_PREFIX))
+                {
+                    s.searches_with_unknown_words += 1;
+                    for w in words.split(", ").filter(|w| !w.is_empty()) {
+                        *unknown.entry(w.to_string()).or_insert(0) += 1;
+                    }
+                }
+                open_search.insert(caller, at);
+            }
+            "schema" => {
+                s.schema_reads += 1;
+                schema_at.insert((caller, e.target.as_str()), at);
+            }
+            "call" | "batch" => {
+                if let Some(searched) = open_search.remove(caller) {
+                    if at - searched <= STATS_LINK_SECS {
+                        s.searches_then_call += 1;
+                    }
+                }
+                if e.command == "batch" {
+                    s.batches += 1;
+                    s.batches_ok += usize::from(e.ok);
+                    continue;
+                }
+                let tool = e.target.as_str();
+                s.calls += 1;
+                s.calls_ok += usize::from(e.ok);
+                if !e.ok {
+                    *failing.entry(e.target.clone()).or_insert(0) += 1;
+                }
+                let read = schema_at
+                    .get(&(caller, tool))
+                    .is_some_and(|&r| at - r <= STATS_LINK_SECS);
+                s.calls_without_schema += usize::from(!read);
+                let key = (caller, tool);
+                match attempt.get_mut(&key) {
+                    // A retry: the attempt's last call failed and this one is soon after it.
+                    Some((last, failed_first, fixed))
+                        if *failed_first && !*fixed && at - *last <= STATS_LINK_SECS =>
+                    {
+                        *last = at;
+                        if e.ok {
+                            *fixed = true;
+                            s.fixed_after_failure += 1;
+                        }
+                    }
+                    _ => {
+                        s.attempts += 1;
+                        s.first_try_ok += usize::from(e.ok);
+                        attempt.insert(key, (at, !e.ok, false));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    s.callers = top(callers, usize::MAX);
+    s.unknown_words = top(unknown, 20);
+    s.failing_tools = top(failing, 10);
+    s
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -322,5 +477,108 @@ mod tests {
         let entry: ActivityEntry = serde_json::from_str(line).unwrap();
         assert!(entry.detail.is_none());
         assert!(!serde_json::to_string(&entry).unwrap().contains("detail"));
+    }
+    fn entry(
+        secs: i64,
+        caller: &str,
+        command: &str,
+        target: &str,
+        ok: bool,
+        detail: Option<&str>,
+    ) -> ActivityEntry {
+        ActivityEntry {
+            timestamp: chrono::DateTime::from_timestamp(1_800_000_000 + secs, 0)
+                .unwrap()
+                .to_rfc3339(),
+            mode: "daemon".into(),
+            caller: caller.into(),
+            command: command.into(),
+            target: target.into(),
+            ok,
+            status: String::new(),
+            latency_ms: 1.0,
+            detail: detail.map(String::from),
+        }
+    }
+
+    /// Searches, unknown words, search then call, schema before call, first-try success and fixes after a
+    /// failure, per caller and within the link window; the input order does not matter.
+    #[test]
+    fn activity_stats_count_how_agents_use_utcp() {
+        let mut entries = vec![
+            entry(0, "zed", "search", "list builds", true, None),
+            entry(10, "zed", "schema", "p.list_builds", true, None),
+            entry(
+                20,
+                "zed",
+                "call",
+                "p.list_builds",
+                false,
+                Some("Nothing was sent"),
+            ),
+            entry(30, "zed", "call", "p.list_builds", true, None),
+            entry(40, "zed", "call", "p.list_builds", true, None),
+            entry(
+                50,
+                "copilot",
+                "search",
+                "post to slack",
+                true,
+                Some("unknown words: slack"),
+            ),
+            entry(
+                60,
+                "copilot",
+                "search",
+                "slack pods",
+                true,
+                Some("unknown words: slack, pods"),
+            ),
+            entry(70, "copilot", "call", "p.get_build", true, None),
+            entry(80, "copilot", "batch", "2 calls", false, None),
+            entry(90, "copilot", "call", "p.get_log", false, None),
+            entry(
+                90 + STATS_LINK_SECS + 1,
+                "copilot",
+                "call",
+                "p.get_log",
+                true,
+                None,
+            ),
+            entry(200, "zed", "dry-run", "p.get_build", true, None),
+        ];
+        entries.reverse();
+        let s = activity_stats(&entries);
+        assert_eq!(s.entries, 12);
+        assert_eq!(
+            s.callers,
+            [("copilot".to_string(), 6), ("zed".to_string(), 6)]
+        );
+        assert_eq!((s.searches, s.searches_with_unknown_words), (3, 2));
+        assert_eq!(
+            s.unknown_words,
+            [("slack".to_string(), 2), ("pods".to_string(), 1)]
+        );
+        assert_eq!(
+            s.searches_then_call, 2,
+            "zed's search and copilot's second one"
+        );
+        assert_eq!((s.schema_reads, s.calls, s.calls_ok), (1, 6, 4));
+        assert_eq!(s.calls_without_schema, 3, "copilot's three calls");
+        // zed: one attempt at list_builds that failed and was fixed, then a new attempt that worked;
+        // copilot: get_build worked, get_log failed, and its next call came too late to count as a retry.
+        assert_eq!(
+            (s.attempts, s.first_try_ok, s.fixed_after_failure),
+            (5, 3, 1)
+        );
+        assert_eq!(
+            s.failing_tools,
+            [
+                ("p.get_log".to_string(), 1),
+                ("p.list_builds".to_string(), 1)
+            ]
+        );
+        assert_eq!((s.batches, s.batches_ok), (1, 0));
+        assert_eq!(activity_stats(&[]), ActivityStats::default());
     }
 }

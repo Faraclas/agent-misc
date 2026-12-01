@@ -4236,6 +4236,107 @@ async fn search_takes_several_queries() {
     assert_eq!(rows(get_rows), 5, "{default}");
 }
 
+/// A query word no tool has gets a note on stderr (the results match only the other words), the same through
+/// the daemon and in direct mode; several queries name the query, `--json` groups carry `unknown_words`, an
+/// exact name gets no note, and the activity log records the words.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn search_notes_query_words_no_tool_has() {
+    let env = IsolatedEnv::new();
+    let manual = signature_manual(&env);
+    run_ok(&env, &["register", "sig", &manual]);
+    run_ok(&env, &["log", "on"]);
+    let stderr = |args: &[&str]| {
+        let out = env.cmd().args(args).output().unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stderr).to_string()
+    };
+    let one = "note: no tool mentions \"slack\", so these results match only the other words. Try another \
+               word for it, or check the manuals with: utcp list";
+
+    run_ok(&env, &["daemon", "start"]);
+    let daemon = stderr(&["search", "get a slack build"]);
+    let daemon_several = stderr(&["search", "get a build", "restart the slack pods"]);
+    run_ok(&env, &["daemon", "stop"]);
+    assert_eq!(daemon.trim(), one);
+    assert_eq!(
+        stderr(&["--direct", "search", "get a slack build"]).trim(),
+        one
+    );
+    assert_eq!(
+        daemon_several.trim(),
+        "note: no tool mentions \"restart\", \"slack\" or \"pods\" (query \"restart the slack pods\"), so \
+         these results match only the other words. Try other words for them, or check the manuals with: utcp list"
+    );
+    assert_eq!(
+        stderr(&["--direct", "search", "get a build", "get_repo"]),
+        ""
+    );
+
+    let groups: Value = serde_json::from_str(&run_ok(
+        &env,
+        &["--direct", "search", "get a build", "slack build", "--json"],
+    ))
+    .unwrap();
+    assert!(groups[0].get("unknown_words").is_none());
+    assert_eq!(groups[1]["unknown_words"], json!(["slack"]));
+
+    let log = run_ok(&env, &["log", "recent", "--json"]);
+    assert!(log.contains("unknown words: slack"), "{log}");
+}
+
+/// `utcp log stats` summarises the log: a search with a word no tool has, a schema read, a call that failed
+/// and its fix, a call without a schema read; text and `--json`, and a hint when nothing is logged.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn log_stats_summarise_how_agents_use_utcp() {
+    let env = IsolatedEnv::new();
+    assert_eq!(
+        run_ok(&env, &["log", "stats"]).trim(),
+        "No activity recorded yet. Turn on logging to collect it: utcp log on"
+    );
+    let base = spawn_large_answer_api().await;
+    let manual = json!({"manual_version": "1.0.0", "utcp_version": "1.0.0", "info": {"title": "s", "version": "1"},
+        "tools": [get_tool("small", format!("{base}/small")), get_tool("missing", format!("{base}/nope"))]});
+    let path = env.tmp.path().join("s.utcp.json");
+    std::fs::write(&path, manual.to_string()).unwrap();
+    run_ok(&env, &["register", "s", &path.display().to_string()]);
+    run_ok(&env, &["log", "on"]);
+    run_ok(&env, &["--direct", "search", "small slack"]);
+    run_ok(&env, &["--direct", "schema", "s.small"]);
+    run_ok(&env, &["--direct", "call", "s.small"]);
+    let failed = env
+        .cmd()
+        .args(["--direct", "call", "s.missing"])
+        .output()
+        .unwrap();
+    assert!(!failed.status.success());
+
+    let stats: Value = serde_json::from_str(&run_ok(&env, &["log", "stats", "--json"])).unwrap();
+    assert_eq!(stats["searches"], 1);
+    assert_eq!(stats["searches_with_unknown_words"], 1);
+    assert_eq!(stats["unknown_words"], json!([["slack", 1]]));
+    assert_eq!(stats["searches_then_call"], 1, "{stats:#}");
+    assert_eq!(
+        (stats["calls"].as_u64(), stats["calls_ok"].as_u64()),
+        (Some(2), Some(1))
+    );
+    assert_eq!(stats["calls_without_schema"], 1, "s.missing");
+    assert_eq!(stats["failing_tools"], json!([["s.missing", 1]]));
+    let text = run_ok(&env, &["log", "stats"]);
+    assert!(
+        text.contains("1 (100%) had words no tool has: slack 1"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Calls    : 2, 1 ok (50%); 1 (50%) without reading the schema first"),
+        "{text}"
+    );
+    assert!(text.contains("Failing  : s.missing 1"), "{text}");
+}
+
 /// Answers for the large-answer note: an Azure DevOps-like list over 8,000 characters, a small
 /// one, a large object, and large text.
 async fn spawn_large_answer_api() -> String {

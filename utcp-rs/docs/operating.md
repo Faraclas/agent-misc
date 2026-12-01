@@ -166,7 +166,9 @@ agent loads, so agents know what an unclear name such as `context7` is for.
 
 - **Check the result:** `utcp list <name>`, then `utcp search "<keywords>"`. Search matches whole words, as written
   (`get_repo`, `getRepo` and `get-repo` are all `get repo`), with no word lists. A manual's own text links short and
-  long forms: when `get_repo` says "Get a repository.", `repository` finds that manual's `repo` tools. It ranks a tool
+  long forms: when `get_repo` says "Get a repository.", `repository` finds that manual's `repo` tools. Rare words count
+  more than common ones (counted over all the manuals, so "a", "in" or "project" weigh little), argument names are
+  searched too, and a query word no tool has gets a note: `no tool mentions "slack"`. It ranks a tool
   higher the more of its name and first sentence the query covers, and on equal scores puts tools that only read
   first (HTTP `GET` or `HEAD`, or MCP tools whose server marks them `readOnlyHint`). Each row names the arguments
   `call` refuses to send without, after the tool's name, with a type when it is not a string:
@@ -177,7 +179,8 @@ agent loads, so agents know what an unclear name such as `context7` is for.
 ### Describing Tools So Agents Find Them
 
 For anyone who writes or generates manuals. Search has no word lists and no synonyms: an agent finds a tool only
-through the words its manual uses. Write those words for people, not for one search engine:
+through the words its manual uses, and a word few tools have counts more than one many tools share. Write those
+words for people, not for one search engine:
 
 - **Name:** a verb and the thing it acts on, in the API's own words (`get_repo`, `list_issues`). Agents remember
   names, so treat them as an interface and rename only on purpose.
@@ -202,7 +205,9 @@ through the words its manual uses. Write those words for people, not for one sea
 
 To see what an agent will find, stage the manual and try the searches an agent would type:
 `utcp search --staged '<words>'`. There is no list to pass; a miss means either the manual does not say what people
-call the thing, or a ranking bug to report.
+call the thing, or a ranking bug to report. Once agents use the manual, `utcp log stats` lists the words they searched
+for that no tool has: the vocabulary a manual may be missing (turn on logging for more than the daemon's last 500
+entries: `utcp log on`).
 
 ### Staging: Try a Manual Before Agents See It
 
@@ -571,7 +576,9 @@ example `npx -y @modelcontextprotocol/server-everything`) to see why.
    ```
 
    Times are local, to the second; `--json` keeps the stored UTC timestamps. Without a daemon, `log recent` reads the
-   disk log, which exists only if logging was turned on.
+   disk log, which exists only if logging was turned on. For the overall picture (how often calls work the first time,
+   which tools fail most, searches with words no tool has, calls made without reading the schema), run
+   `utcp log stats`.
 
 2. **Look up the error:**
 

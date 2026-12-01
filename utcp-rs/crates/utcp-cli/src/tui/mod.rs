@@ -4007,6 +4007,7 @@ mod tests {
                 required: Vec::new(),
                 input_schema_json: "{}".into(),
                 output_schema_json: "{}".into(),
+                cover_weights: [0.0; 2],
             }
         }
 
