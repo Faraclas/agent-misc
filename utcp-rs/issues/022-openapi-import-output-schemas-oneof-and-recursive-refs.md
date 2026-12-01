@@ -60,8 +60,19 @@ required fields).
 `self_referencing_schema_stops_instead_of_overflowing` (a spec shaped like GitHub's: shared `$ref` responses, nested
 objects, lists, `allOf`, an `anyOf` with `null`, a `oneOf` path parameter and a self-referencing tree).
 
-## Re-import After Upgrading
+## Later: the Shared Answer Outline
 
-Manuals already cached from an OpenAPI description keep their old output schemas until `utcp refresh <name>` (or
-`utcp import` again). Tool names, inputs and calls do not change, except the `oneOf` parameters that lose their wrong
-`type`.
+The outline now follows the answer-outline format utcp shares with azdo-manuals and github-manuals (spec section 5,
+Output Schemas): the answer's `type` and `description`; each field's `type` (a list when it has several), `format`
+and a list's `items.type`; and the item fields of the answer's list, one level, found as `--fields` and `--where`
+find it (the response itself when it is an array, else its `value`, `items`, `results` or `data` array, else its
+only array of objects), so `utcp schema` shows what `--fields` can pick in a wrapped list such as
+`{"total_count", "workflow_runs": [...]}`. `required`, `title` and `enum` are no longer written. `oneOf` and `anyOf`
+alternatives of the answer are merged (every field of all of them, the first declaration winning), and an answer
+that is an object or a list is `object` with both `properties` and `items`.
+
+Re-measured on 2026-11-30 (`github/rest-api-description` at `66d1db0`, 1,288 operations): output schemas went from
+579 KB to 675 KB in all (median per tool 248 -> 302 bytes, 90% under 1.3 KB); the largest is 4.5 KB
+(`migrations_start-for-org`), `repos_get` went from 5.0 KB to 4.0 KB without `required`, and the largest list
+answer is `search_repos` at 3.6 KB. Tests: `the_answer_list_items_are_outlined_one_level`,
+`answer_alternatives_are_merged_and_an_object_or_list_says_so`, `an_outline_stays_small_however_deep_the_items_are`.

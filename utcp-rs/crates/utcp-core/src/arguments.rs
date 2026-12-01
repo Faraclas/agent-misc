@@ -7,6 +7,7 @@
 use anyhow::{anyhow, Result};
 use once_cell::sync::Lazy;
 use regex::Regex;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap};
 
@@ -28,6 +29,113 @@ const PAGING_NAMES: &[&str] = &[
 
 /// The most allowed values an error lists before pointing to `utcp schema`.
 const MAX_LISTED_VALUES: usize = 30;
+
+/// An argument a call must pass, as `utcp search` shows it: its name and its type.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RequiredArgument {
+    pub name: String,
+    /// The schema's `type`; for a union (a `type` list, `oneOf` or `anyOf`) the distinct types of its
+    /// alternatives joined with `|` (`integer|string`), leaving out `null`. An undeclared URL placeholder
+    /// is `string` (it is text in the URL); a schema that says nothing is `any`.
+    #[serde(rename = "type")]
+    pub type_: String,
+}
+
+/// The arguments [`check_arguments`] refuses a call without, in the order a reader expects them:
+/// the HTTP URL's `{placeholders}` in URL order (except one the schema declares and does not
+/// require), then the schema's other `required` inputs without a `default`, in its order.
+pub fn required_arguments(inputs: &Value, provider: &Value) -> Vec<RequiredArgument> {
+    let props = inputs.get("properties").and_then(Value::as_object);
+    let url_order = url_placeholders_in_order(provider);
+    required_names(inputs, &url_order)
+        .into_iter()
+        .map(|name| RequiredArgument {
+            name: name.to_string(),
+            type_: argument_type(
+                props.and_then(|p| p.get(name)),
+                url_order.iter().any(|u| u == name),
+            ),
+        })
+        .collect()
+}
+
+/// The names of [`required_arguments`]: the placeholders in `url_order` that are not optional, then
+/// the schema's `required` inputs without a `default`.
+fn required_names<'a>(inputs: &'a Value, url_order: &'a [String]) -> Vec<&'a str> {
+    let props = inputs.get("properties").and_then(Value::as_object);
+    let required: Vec<&str> = inputs
+        .get("required")
+        .and_then(Value::as_array)
+        .map(|r| r.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    let optional_in_url =
+        |n: &str| props.is_some_and(|p| p.contains_key(n)) && !required.contains(&n);
+    let mut names: Vec<&str> = url_order
+        .iter()
+        .map(String::as_str)
+        .filter(|n| !optional_in_url(n))
+        .collect();
+    for name in &required {
+        let has_default = props
+            .and_then(|p| p.get(*name))
+            .is_some_and(|s| s.get("default").is_some());
+        if !has_default && !names.contains(name) {
+            names.push(name);
+        }
+    }
+    names
+}
+
+/// The type [`RequiredArgument::type_`] shows for an argument whose schema is `schema`.
+fn argument_type(schema: Option<&Value>, in_url: bool) -> String {
+    let unknown = if in_url { "string" } else { "any" };
+    let Some(schema) = schema else {
+        return unknown.to_string();
+    };
+    let mut types: Vec<String> = Vec::new();
+    let mut add = |t: String| {
+        if t != "null" && !types.contains(&t) {
+            types.push(t);
+        }
+    };
+    let own = declared_types(schema);
+    if !own.is_empty() {
+        own.into_iter().for_each(&mut add);
+    } else if let Some(variants) = schema
+        .get("oneOf")
+        .or_else(|| schema.get("anyOf"))
+        .and_then(Value::as_array)
+    {
+        for variant in variants {
+            let t = argument_type(Some(variant), false);
+            if t != "any" {
+                t.split('|').map(str::to_string).for_each(&mut add);
+            }
+        }
+    } else if let Some(values) = schema.get("enum").and_then(Value::as_array) {
+        for v in values {
+            add(match v {
+                Value::String(_) => "string",
+                Value::Number(n) if n.is_i64() || n.is_u64() => "integer",
+                Value::Number(_) => "number",
+                Value::Bool(_) => "boolean",
+                Value::Array(_) => "array",
+                Value::Object(_) => "object",
+                Value::Null => "null",
+            }
+            .to_string());
+        }
+    } else if schema.get("properties").is_some() {
+        add("object".to_string());
+    } else if schema.get("items").is_some() {
+        add("array".to_string());
+    }
+    if types.is_empty() {
+        unknown.to_string()
+    } else {
+        types.join("|")
+    }
+}
 
 /// Checks (and where it is unambiguous, normalizes) `args` for `tool` (`manual.tool`).
 ///
@@ -61,7 +169,8 @@ pub fn check_arguments(
     args: &mut HashMap<String, Value>,
 ) -> Result<Option<String>> {
     let props = inputs.get("properties").and_then(Value::as_object);
-    let url_names = url_placeholders(provider);
+    let url_order = url_placeholders_in_order(provider);
+    let url_names: BTreeSet<String> = url_order.iter().cloned().collect();
     let mut problems = Vec::new();
     let mut undeclared: Vec<String> = Vec::new();
 
@@ -79,17 +188,11 @@ pub fn check_arguments(
         args.insert(to, value);
     }
 
-    let mut missing: BTreeSet<&str> = BTreeSet::new();
-    if let Some(required) = inputs.get("required").and_then(Value::as_array) {
-        for name in required.iter().filter_map(Value::as_str) {
-            let has_default = props
-                .and_then(|p| p.get(name))
-                .is_some_and(|s| s.get("default").is_some());
-            if !args.contains_key(name) && !has_default {
-                missing.insert(name);
-            }
-        }
-    }
+    // The same list `utcp search` shows as the tool's required arguments.
+    let missing: BTreeSet<&str> = required_names(inputs, &url_order)
+        .into_iter()
+        .filter(|name| !args.contains_key(*name))
+        .collect();
     let required: BTreeSet<&str> = inputs
         .get("required")
         .and_then(Value::as_array)
@@ -105,13 +208,10 @@ pub fn check_arguments(
         let optional = optional_in_url.contains(name.as_str());
         match args.get(name.as_str()) {
             None if optional => left_out.push(name.clone()),
-            None => {
-                missing.insert(name);
-            }
             Some(v) if !optional && is_empty(v) => problems.push(format!(
                 "'{name}' is empty, but it is part of the URL and required"
             )),
-            Some(_) => {}
+            _ => {}
         }
     }
     if !missing.is_empty() {
@@ -280,16 +380,19 @@ fn without_placeholder(url: &str, placeholder: &str) -> String {
     out
 }
 
-/// The `{name}` placeholders in an HTTP provider's URL.
-fn url_placeholders(provider: &Value) -> BTreeSet<String> {
+/// The `{name}` placeholders in an HTTP provider's URL, in URL order, each once.
+fn url_placeholders_in_order(provider: &Value) -> Vec<String> {
     let url = provider.get("url").and_then(Value::as_str).unwrap_or("");
     if !is_http(provider) {
-        return BTreeSet::new();
+        return Vec::new();
     }
-    URL_PLACEHOLDER_RE
-        .captures_iter(url)
-        .map(|c| c[2].to_string())
-        .collect()
+    let mut names: Vec<String> = Vec::new();
+    for c in URL_PLACEHOLDER_RE.captures_iter(url) {
+        if !names.iter().any(|n| n == &c[2]) {
+            names.push(c[2].to_string());
+        }
+    }
+    names
 }
 
 /// How deep `check_value` follows objects and lists inside a value.
@@ -963,6 +1066,72 @@ mod tests {
             check_arguments("m.t", &inputs, &provider, &mut a).unwrap_err()
         );
         assert!(e.contains("'queryFlags' can't be \"bogus\""), "{e}");
+    }
+
+    #[test]
+    fn required_arguments_are_the_ones_a_call_is_refused_without() {
+        let inputs = json!({"type": "object", "properties": {
+            "project": {"type": "string"},
+            "buildId": {"type": "integer", "format": "int32"},
+            "timelineId": {"type": "string"},
+            "workflow_id": {"oneOf": [{"type": "integer"}, {"type": "string"}]},
+            "top": {"type": "integer", "default": 10},
+            "state": {"type": ["string", "null"]},
+            "body": {"type": "array", "items": {}},
+            "mode": {"enum": ["a", "b"]},
+            "x": {},
+        }, "required": ["workflow_id", "buildId", "top", "state", "body", "mode", "x", "gone", "project"]});
+        let provider = json!({
+            "call_template_type": "http",
+            "url": "https://h/${ORG}/{project}/{team}/_apis/build/builds/{buildId}/timeline/{timelineId}?v=1",
+        });
+        let required = required_arguments(&inputs, &provider);
+        let shown: Vec<(&str, &str)> = required
+            .iter()
+            .map(|a| (a.name.as_str(), a.type_.as_str()))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                // URL placeholders first, in URL order: `${ORG}` is a secret, `timelineId` is
+                // declared and not required (optional), `team` is undeclared (text in the URL).
+                ("project", "string"),
+                ("team", "string"),
+                ("buildId", "integer"),
+                // Then the schema's own order; `top` has a default.
+                ("workflow_id", "integer|string"),
+                ("state", "string"),
+                ("body", "array"),
+                ("mode", "string"),
+                ("x", "any"),
+                ("gone", "any"),
+            ]
+        );
+
+        // `check_arguments` refuses exactly these when none is passed.
+        let e = format!(
+            "{:#}",
+            check_arguments("p.t", &inputs, &provider, &mut args(json!({}))).unwrap_err()
+        );
+        let mut names: Vec<&str> = shown.iter().map(|(n, _)| *n).collect();
+        names.sort();
+        assert!(
+            e.contains(&format!(
+                "missing required arguments: {}.",
+                names.join(", ")
+            )),
+            "{e}"
+        );
+
+        // A CLI tool has no URL placeholders; a schema without `required` needs nothing.
+        let cli = json!({"call_template_type": "cli", "url": "{x}"});
+        assert!(required_arguments(&json!({"type": "object"}), &cli).is_empty());
+        let (inputs, provider) = github_repo_tool();
+        let names: Vec<String> = required_arguments(&inputs, &provider)
+            .into_iter()
+            .map(|a| a.name)
+            .collect();
+        assert_eq!(names, ["owner", "repo"]);
     }
 
     #[test]

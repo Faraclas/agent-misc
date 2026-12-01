@@ -8,6 +8,8 @@ A fast, cross-platform (Linux & Windows), Zero-MCP **Universal Tool Calling Prot
 - **5-Stage Lazy Progressive Disclosure (Small Idle Footprint):** At startup agents load only the two skills' short
   descriptions (about 750 characters, roughly 175 tokens, with three manuals registered), including a dynamic
   `(registered manuals: ...)` list, and discover tools on demand (`utcp search` -> `utcp schema` -> `utcp call`).
+  Search rows name each tool's required arguments (`* github_repos.get_repo(owner, repo)  Get a repository.`), so
+  an agent that has their values can call without reading the schema.
 - **Per-Manual Hints:** A few words per manual (`--hint` on register/import, `utcp set-hint` / `get-hint`, Tab 1 `h`)
   appear next to its name in that description, e.g. `context7 (library and framework docs)`, so agents know what an
   unclear name is for. Hint words are searchable too (`utcp search "library docs"` finds `context7` tools).
@@ -21,7 +23,9 @@ A fast, cross-platform (Linux & Windows), Zero-MCP **Universal Tool Calling Prot
   - **Generic `--fields` Projection:** Optional top-level and dotted-path key filtering (`--fields sha,commit.message`)
     across any JSON response or `utcp batch` item without per-API hand-coding. Paths pass through arrays
     (`workflow_runs.id`), and wrapped lists like `{"total_count": N, "jobs": [...]}` accept item keys directly. Keys
-    that contain dots work whole (`fields.System.State` on an Azure DevOps work item).
+    that contain dots work whole (`fields.System.State` on an Azure DevOps work item). `utcp schema` shows the
+    answer's fields and a `--fields` example, and a JSON answer over 8,000 characters fetched without `--fields`
+    comes with a note naming its fields, so the next call can ask for less.
   - **Generic `--where` List Filter:** Keeps only the list items that match
     (`--where 'records.result=failed|canceled'`, `--where 'state!=closed'`, `~=` contains, `^=` starts with; case
     ignored; `>`, `>=`, `<`, `<=` for numbers and dates, as in `'completed_at>=2026-11-24'`), before `--fields`, so a

@@ -168,7 +168,11 @@ agent loads, so agents know what an unclear name such as `context7` is for.
   (`get_repo`, `getRepo` and `get-repo` are all `get repo`), with no word lists. A manual's own text links short and
   long forms: when `get_repo` says "Get a repository.", `repository` finds that manual's `repo` tools. It ranks a tool
   higher the more of its name and first sentence the query covers, and on equal scores puts tools that only read
-  first (HTTP `GET` or `HEAD`, or MCP tools whose server marks them `readOnlyHint`).
+  first (HTTP `GET` or `HEAD`, or MCP tools whose server marks them `readOnlyHint`). Each row names the arguments
+  `call` refuses to send without, after the tool's name, with a type when it is not a string:
+  `* azdo_pipelines.get_build(project, buildId: integer)  Gets a build`, `get_projects()` for none, and
+  `+N more` after four (`--json` lists them all as `required`). At a terminal the summaries of `search` and `list`
+  rows line up in a column; through a pipe, as agents read them, each row has just two spaces before its summary.
 
 ### Describing Tools So Agents Find Them
 
@@ -186,6 +190,14 @@ through the words its manual uses. Write those words for people, not for one sea
   belongs to is "who am I, my user, the current user, me"; creating an issue is also "opening" one. A sentence, not
   a list of keywords.
 - **Mark tools that only read:** HTTP `GET`, or `readOnlyHint` in an MCP server's tool annotations.
+- **Required inputs:** list in `required` only what a call can't do without, and give a default to the rest.
+  `search` shows the required ones after the name (the URL's placeholders count too), so an agent that knows their
+  values calls without reading the schema.
+- **Outputs:** describe the answer, at least the fields of its list's items. `schema` shows them with a `--fields`
+  example, so agents ask for only the fields they need. An OpenAPI import does this itself. For an answer that is
+  an object or a list, write `"type": "object"` with both `properties` and `items` (and say so in the
+  description); utcp also reads a `type` list (`["object", "array"]`) from a manual file, but tools discovered from
+  an MCP server or an HTTP endpoint need one type name.
 - **Tags and the manual's hint:** a few words for the area (`issues`, `library docs`).
 
 To see what an agent will find, stage the manual and try the searches an agent would type:
@@ -414,9 +426,10 @@ utcp call <tool> '{...}' --where 'completed_at>=2026-11-24' --where 'run_attempt
   would match everything (a stray `|`); `path=` matches the empty string. `==` and empty path parts
   (`labels..name`) are errors.
 - The list: the root array; a top-level list the path starts with (`records.result`); the `value`, `items`,
-  `results` or `data` list; or the answer's only list of objects. An empty list counts only on an empty page, where
-  every other top-level value is plain (`{"total_count": 0, "workflow_runs": []}`); a repository's empty `topics`
-  does not make it a list.
+  `results` or `data` list, in that order; or the answer's only list of objects (none with several). An empty list
+  counts only on an empty page, where every other top-level value is plain (`{"total_count": 0, "workflow_runs":
+  []}`); a repository's empty `topics` does not make it a list. `--fields`, `utcp schema` and the large-answer note
+  find the same list.
 - When `--where` can't apply to the answer, the call still succeeds (exit 0): it was already sent, and may have been
   a write, so calling again could repeat it. The whole answer prints unfiltered (`--fields` still applies), with a
   note on stderr: `note: the call succeeded; --where was not applied, so no items were left out: <reason>`. The
@@ -442,6 +455,17 @@ utcp call <tool> '{...}' --where 'completed_at>=2026-11-24' --where 'run_attempt
 - In `batch`, an item's `"where": ["path=value", ...]` (or one condition as a string) applies to it; `batch --where`
   to the items without their own. `"fields"` takes a list or one comma-separated string. A note sits next to the
   item's `result` as `note`, with any note about its arguments.
+- Without `--fields`, a JSON answer over 8,000 characters (about 2,000 tokens) comes with a note built from it: its
+  size, its list and how many items it has, up to 12 of their fields (or the answer's own fields when it has no
+  list), and a `--fields` example, such as
+  `note: the answer is 9.3 KB (24 items in value); their fields: name, id, description, ...; to keep fewer:
+  --fields value.name,value.id`. The answer itself is complete; the note is for the next call. A batch item
+  without `fields` gets it as its `note`. Text, a list of plain values and a file (also `--out`) get none.
+- The example (here and in `utcp schema`'s note) is the item's name-like field (the first of `name`, `title`,
+  `displayName`, `display_name`, `login`, `key`, `subject`, `summary`) and its identifier: `id`, else the key
+  ending in `Id`, `_id`, `ID`, `Number` or `_number` (or `number`) that shares the most words with the tool's
+  name, so `get_pull_requests_by_project` suggests `value.title,value.pullRequestId` rather than `artifactId`.
+  Without a name-like field it suggests two identifiers (`value.id,value.buildNumber` for builds).
 - A daemon older than 0.2.4 does not know `--where`. The CLI then refuses before calling and says to restart the
   daemon (section 5) or to call with `--direct`.
 
@@ -457,6 +481,13 @@ longest now prints 5.7 KB.
 - `--path body.process` prints that part alone. A path goes through lists, `oneOf`, `anyOf` and `allOf`; `*` is a
   map's values; a key that itself has dots (`System.State`) is one name. A wrong path lists the fields there.
 - `--full` prints the whole schema.
+- Only the inputs are shortened. `outputs` describe the answer and print whole. An OpenAPI import, azdo-manuals and
+  github-manuals write the same outline: each field's type (and format); for the answer's list, its items' fields
+  too; nothing deeper, so they stay a few KB. When they describe the fields of the answer's list, a second note
+  names the list with a `--fields` example: `note: the answer's list is in value (24 fields per item, see
+  outputs); to keep fewer: --fields value.name,value.id`. An answer that is an object or a list (a file, or a
+  directory's entries) gets `note: the answer is an object or a list (as a list, ...)`; the example's paths pick
+  the same fields from the object.
 
 ## 4. Changing and Removing Manuals
 
@@ -497,7 +528,8 @@ With the systemd unit, `systemctl --user restart utcp-daemon` does the same as `
 Changes to the registry, saved manuals, `settings.toml` and `.env` reach a running daemon on their own. Restart it
 only for a new `utcp` binary or to clear everything at once. A restart stops all of its MCP servers, so calls in
 progress fail. After installing a new `utcp`, `utcp daemon status` and `utcp doctor` show a `WARNING` while the
-daemon still runs the old version.
+daemon still runs the old version. A daemon of 0.2.8 or older sends search rows without required arguments;
+`utcp search` then searches the saved index itself, so its rows are the same until the restart.
 
 If the daemon fails to start or crashes, the reason is in `daemon.log` in the state folder (`~/.local/state/utcp/` on
 Linux, `%LOCALAPPDATA%\utcp\data\` on Windows; `utcp doctor` prints the folder). `utcp daemon start` shows what it

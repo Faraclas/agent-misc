@@ -2150,6 +2150,7 @@ pub(crate) fn build_index(
                 output_schema_json,
                 words,
                 read_only,
+                required: crate::arguments::required_arguments(&t.inputs, &t.provider),
             });
         }
 
@@ -2532,8 +2533,9 @@ fn field_parts(spec: &str) -> Vec<&str> {
 ///   A key that itself contains dots is matched whole (`fields.System.State`, see [`lookup_key`]).
 /// - A path that reaches an array applies the rest of the path to every element
 ///   (`workflow_runs.id`, `assets.name`).
-/// - A path that names no top-level key projects into the response's list: `items`, `results` or
-///   `data`, else its only array of objects (`{ "total_count": N, "workflow_runs": [...] }`). With
+/// - A path that names no top-level key projects into the response's list: `value`, `items`,
+///   `results` or `data`, else its only array of objects (`{ "total_count": N, "workflow_runs": [...] }`;
+///   [`crate::answer_list::list_key`], the rule `--where` uses too). With
 ///   only such paths, the rest of the answer stays; with top-level paths too, each path is resolved
 ///   on its own (`name,total_count` gives `{"total_count", "workflow_runs": [{"name"}]}`).
 pub fn project_json_fields(value: Value, fields: &[String]) -> Value {
@@ -2610,38 +2612,10 @@ fn project_fields_into(value: Value, fields: &[String], list: Option<String>) ->
     }
 }
 
-/// The list a collection response wraps: a well-known envelope key, else its only array of objects,
-/// else (an empty page: every other top-level value is plain) its only empty array.
+/// The answer's list, by the one rule `--fields`, `--where` and the notes share
+/// ([`crate::answer_list::list_key`]).
 fn find_envelope_list_key(map: &serde_json::Map<String, Value>) -> Option<String> {
-    for key in ["items", "results", "data"] {
-        if matches!(map.get(key), Some(Value::Array(_))) {
-            return Some(key.to_string());
-        }
-    }
-    let only = |keep: fn(&[Value]) -> bool| {
-        let mut lists = map
-            .iter()
-            .filter(|(_, v)| v.as_array().is_some_and(|a| keep(a)));
-        match (lists.next(), lists.next()) {
-            (Some((key, _)), None) => Some(key.clone()),
-            _ => None,
-        }
-    };
-    let has_object_list = map
-        .values()
-        .any(|v| v.as_array().is_some_and(|a| a.iter().any(Value::is_object)));
-    if has_object_list {
-        return only(|a| a.iter().any(Value::is_object));
-    }
-    let page_like = map.values().all(|v| match v {
-        Value::Array(a) => a.is_empty(),
-        other => !other.is_object(),
-    });
-    if page_like {
-        only(|a| a.is_empty())
-    } else {
-        None
-    }
+    crate::answer_list::list_key(map).cloned()
 }
 
 fn project_single_object(val: Value, specs: &[&str]) -> Value {
@@ -3232,14 +3206,12 @@ impl WhereCondition {
         }
     }
 
-    /// The answer's list: its `value`, `items`, `results` or `data` list, else its only list of
-    /// objects, else (an empty page: every other top-level value is plain) its only empty list.
-    /// Lists of strings or numbers don't count.
+    /// The answer's list ([`crate::answer_list::list_key`], the rule `--fields` uses too), or an error
+    /// saying why there is none: one object, or several lists (naming the ones whose items have the
+    /// path). Lists of strings or numbers don't count.
     fn list_key(&self, map: &serde_json::Map<String, Value>) -> Result<String> {
-        for key in ["value", "items", "results", "data"] {
-            if matches!(map.get(key), Some(Value::Array(_))) {
-                return Ok(key.to_string());
-            }
+        if let Some(key) = crate::answer_list::list_key(map) {
+            return Ok(key.clone());
         }
         let lists = |keep: fn(&[Value]) -> bool| -> Vec<&String> {
             map.iter()
@@ -5081,6 +5053,64 @@ mod where_filter_tests {
             note: None,
         };
         shape.apply(value)
+    }
+
+    /// `--fields` and `--where` find the same list ([`crate::answer_list::list_key`]): `value`,
+    /// `items`, `results`, `data` in that order, else the only list of objects. An Azure DevOps
+    /// `{count, value}` answer works as before, with the item key alone or through `value.`.
+    #[test]
+    fn fields_and_where_find_the_same_list() {
+        let projects = json!({"count": 2, "value": [
+            {"id": "1", "name": "a", "state": "wellFormed"},
+            {"id": "2", "name": "b", "state": "new"}]});
+        let (out, note) = fields_noted(projects.clone(), &["name"]);
+        assert_eq!(
+            out,
+            json!({"count": 2, "value": [{"name": "a"}, {"name": "b"}]})
+        );
+        assert_eq!(note, None);
+        let (out, _) = fields_noted(projects.clone(), &["value.name", "value.id"]);
+        assert_eq!(
+            out,
+            json!({"value": [{"id": "1", "name": "a"}, {"id": "2", "name": "b"}]})
+        );
+        let (out, _) = fields_noted(projects.clone(), &["name", "count"]);
+        assert_eq!(
+            out,
+            json!({"count": 2, "value": [{"name": "a"}, {"name": "b"}]})
+        );
+
+        // Beside another list of objects, `value` is still the list, for both (before, `--fields`
+        // found no list here and projected the answer itself).
+        let two = json!({"value": [{"name": "a"}], "links": [{"name": "self"}]});
+        let (out, note) = fields_noted(two.clone(), &["name"]);
+        assert_eq!(
+            out,
+            json!({"value": [{"name": "a"}], "links": [{"name": "self"}]})
+        );
+        assert_eq!(note, None);
+        let shape = AnswerShape {
+            filters: &["name=a".to_string()],
+            fields: Some(&["name".to_string()]),
+            note: None,
+        };
+        assert_eq!(
+            shape.apply(two).0,
+            json!({"value": [{"name": "a"}], "links": [{"name": "self"}]})
+        );
+
+        // `value` first, then `items`, `results`, `data`, whatever the key order.
+        let both = json!({"items": [{"n": 1}], "value": [{"n": 2}], "total": 2});
+        let (out, _) = fields_noted(both, &["n"]);
+        assert_eq!(
+            out,
+            json!({"items": [{"n": 1}], "value": [{"n": 2}], "total": 2})
+        );
+        // With several lists of objects and no well-known key, there is no list: the answer
+        // itself is projected (and `--where` asks for a prefix).
+        let pair = json!({"a": [{"x": 1}], "b": [{"x": 2}]});
+        let (out, _) = fields_noted(pair, &["x"]);
+        assert_eq!(out, json!({}));
     }
 
     /// Top-level paths and item paths together: each is resolved on its own.

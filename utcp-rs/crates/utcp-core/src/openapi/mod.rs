@@ -614,169 +614,264 @@ impl OpenApiConverter {
         }
     }
 
-    /// Outlines a response schema one level deep: its own type and description, and the name, type and format of each
-    /// field (of the object, or of each item of a list). Nested fields are not expanded. Nothing reads output schemas
-    /// to make a call; the outline shows agents what a tool answers and which fields `--fields` can pick, while a full
-    /// expansion of a large API's responses runs to hundreds of KB per tool.
+    /// Outlines a response schema in the answer-outline format utcp shares with azdo-manuals and github-manuals:
+    /// - the answer's `type` (one name) and `description`;
+    /// - for an object, each field's `type` (a list of names when it has several), `format`, and a list's `items.type`;
+    /// - for the answer's list (the answer itself when it is an array, else the field [`Self::list_key`] picks),
+    ///   its items' fields the same way, one level;
+    /// - nothing deeper: a nested object is `{"type": "object"}`.
+    ///
+    /// `$ref`, `allOf`, `oneOf` and `anyOf` are folded in ([`Shape`]): the alternatives of an answer list the fields
+    /// of all of them, the first declaration of a field winning, since an agent choosing `--fields` needs every field
+    /// it may get. An answer that is an object or a list is typed `object` with both `properties` and `items`, and its
+    /// description says so ([`ALSO_LIST`]). No `required`, `title` or `enum`: the outline is there to pick fields, not
+    /// to validate. Nothing reads output schemas to make a call, while a full expansion of a large API's responses
+    /// runs to hundreds of KB per tool.
     fn build_schema_from_value(
         &self,
         schema: &Value,
         fallback_description: Option<String>,
     ) -> ToolInputOutputSchema {
-        let map = self.merge_all_of(self.deref_shallow(schema));
-
-        let mut out = ToolInputOutputSchema {
-            type_: map
-                .get("type")
-                .and_then(|v| v.as_str())
-                .unwrap_or("object")
-                .to_string(),
-            properties: self.outline_properties(map.get("properties")),
-            required: string_slice(map.get("required")),
-            description: match map
-                .get("description")
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string())
-            {
-                Some(desc) if !desc.is_empty() => Some(desc),
-                _ => fallback_description.filter(|s| !s.is_empty()),
-            },
-            title: map
-                .get("title")
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string()),
-            items: None,
-            enum_: map.get("enum").and_then(interface_slice),
-            minimum: cast_float(map.get("minimum")),
-            maximum: cast_float(map.get("maximum")),
-            format: map
-                .get("format")
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string()),
+        let shape = self.shape(schema);
+        let kinds = shape.kinds();
+        let object = shape.is("object");
+        let list = shape.is("array");
+        let type_ = match kinds.as_slice() {
+            [Value::String(t)] => t.clone(),
+            _ if object => "object".to_string(),
+            [Value::String(t), ..] => t.clone(),
+            _ => "object".to_string(),
         };
-
-        if out.type_ == "array" {
-            out.items = map.get("items").map(|items| {
-                let item = self.merge_all_of(self.deref_shallow(items));
-                let mut outline = HashMap::new();
-                if let Some(typ) = self.outline_type(&item) {
-                    outline.insert("type".to_string(), typ);
-                }
-                if let Some(props) = self.outline_properties(item.get("properties")) {
-                    outline.insert(
-                        "properties".to_string(),
-                        Value::Object(props.into_iter().collect()),
-                    );
-                }
-                outline
+        let mut properties = None;
+        if type_ == "object" {
+            let mut fields = self.outline_fields(&shape);
+            if let Some(key) = self.list_key(&shape) {
+                let prop = &shape
+                    .props
+                    .iter()
+                    .find(|(name, _)| *name == key)
+                    .expect("a field")
+                    .1;
+                fields.insert(key, self.list_outline(&self.shape(prop)));
+            }
+            properties = (!fields.is_empty()).then_some(fields);
+        }
+        let items = if list {
+            self.list_outline(&shape)
+                .get("items")
+                .and_then(Value::as_object)
+                .map(|items| items.clone().into_iter().collect())
+        } else {
+            None
+        };
+        let mut description = shape
+            .description
+            .clone()
+            .or(fallback_description)
+            .filter(|d| !d.is_empty());
+        if list && type_ != "array" {
+            description = Some(match description {
+                Some(d) if d.ends_with(['.', '!', '?']) => format!("{d} {ALSO_LIST}"),
+                Some(d) => format!("{d}. {ALSO_LIST}"),
+                None => ALSO_LIST.to_string(),
             });
         }
-
-        out
+        ToolInputOutputSchema {
+            type_,
+            properties,
+            required: None,
+            description,
+            title: None,
+            items,
+            enum_: None,
+            minimum: None,
+            maximum: None,
+            format: None,
+        }
     }
 
-    /// Folds the `properties` and `required` of `allOf` parts into the schema itself, one level deep.
-    fn merge_all_of(&self, mut map: Map<String, Value>) -> Map<String, Value> {
-        let Some(parts) = map.remove("allOf").and_then(|v| v.as_array().cloned()) else {
-            return map;
+    /// `schema` with its `$ref`s, `allOf`, `oneOf` and `anyOf` folded in.
+    fn shape(&self, schema: &Value) -> Shape {
+        let mut shape = Shape::default();
+        self.fold(&mut shape, schema, 0, true);
+        shape
+    }
+
+    /// Adds what `schema` says to `shape`. `own` is false inside a `oneOf` / `anyOf` alternative, whose description
+    /// describes only that alternative.
+    fn fold(&self, shape: &mut Shape, schema: &Value, depth: usize, own: bool) {
+        if depth > SHAPE_DEPTH {
+            return;
+        }
+        let schema = self.deref_shallow(schema);
+        let declared: Vec<&Value> = match schema.get("type") {
+            Some(Value::Array(types)) => types.iter().collect(),
+            Some(t @ Value::String(_)) => vec![t],
+            _ => Vec::new(),
         };
-        for part in &parts {
-            let part = self.deref_shallow(part);
-            if let Some(props) = part.get("properties").and_then(Value::as_object) {
-                let target = map
-                    .entry("properties")
-                    .or_insert_with(|| Value::Object(Map::new()));
-                if let Some(target) = target.as_object_mut() {
-                    for (k, v) in props {
-                        target.entry(k.clone()).or_insert_with(|| v.clone());
-                    }
-                }
+        for t in declared {
+            if !shape.types.contains(t) {
+                shape.types.push(t.clone());
             }
-            if let Some(req) = part.get("required").and_then(Value::as_array) {
-                let target = map
-                    .entry("required")
-                    .or_insert_with(|| Value::Array(Vec::new()));
-                if let Some(target) = target.as_array_mut() {
-                    for r in req {
-                        if !target.contains(r) {
-                            target.push(r.clone());
-                        }
-                    }
-                }
-            }
-            for key in ["type", "description", "title"] {
-                if let Some(v) = part.get(key) {
-                    map.entry(key).or_insert_with(|| v.clone());
+        }
+        if shape.format.is_none() {
+            shape.format = schema.get("format").filter(|f| f.is_string()).cloned();
+        }
+        if own && shape.description.is_none() {
+            shape.description = schema
+                .get("description")
+                .and_then(Value::as_str)
+                .filter(|d| !d.is_empty())
+                .map(str::to_string);
+        }
+        if let Some(props) = schema.get("properties").and_then(Value::as_object) {
+            for (name, prop) in props {
+                if !shape.props.iter().any(|(n, _)| n == name) {
+                    shape.props.push((name.clone(), prop.clone()));
                 }
             }
         }
-        map
+        if let Some(items) = schema.get("items") {
+            shape.items.push(items.clone());
+        }
+        for (key, own) in [("allOf", own), ("oneOf", false), ("anyOf", false)] {
+            for part in schema
+                .get(key)
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                self.fold(shape, part, depth + 1, own);
+            }
+        }
     }
 
-    /// Each field reduced to its `type` (with `format`, and the item type of a list), without its own fields.
-    fn outline_properties(&self, value: Option<&Value>) -> Option<HashMap<String, Value>> {
-        let props = value.and_then(Value::as_object)?;
-        Some(
-            props
-                .iter()
-                .map(|(name, prop)| {
-                    let prop = self.merge_all_of(self.deref_shallow(prop));
-                    let mut outline = Map::new();
-                    if let Some(typ) = self.outline_type(&prop) {
-                        outline.insert("type".to_string(), typ);
-                    }
-                    if let Some(format) = prop.get("format") {
-                        outline.insert("format".to_string(), format.clone());
-                    }
-                    if prop.get("type").and_then(Value::as_str) == Some("array") {
-                        if let Some(item_type) = prop
-                            .get("items")
-                            .map(|items| self.deref_shallow(items))
-                            .and_then(|items| self.outline_type(&items))
-                        {
-                            outline.insert("items".to_string(), json!({ "type": item_type }));
-                        }
-                    }
-                    (name.clone(), Value::Object(outline))
-                })
-                .collect(),
-        )
+    /// The items of every alternative of a list, as one shape.
+    fn item_shape(&self, shape: &Shape) -> Shape {
+        let mut items = Shape::default();
+        for schema in &shape.items {
+            self.fold(&mut items, schema, 0, true);
+        }
+        items
     }
 
-    /// The schema's `type`, or for a `oneOf` / `anyOf` the distinct types of its variants (a string for one, a list
-    /// for several), or `object` when it only has fields.
-    fn outline_type(&self, schema: &Map<String, Value>) -> Option<Value> {
-        if let Some(typ) = schema.get("type") {
-            return Some(typ.clone());
-        }
-        let variants = schema
-            .get("oneOf")
-            .or_else(|| schema.get("anyOf"))
-            .and_then(Value::as_array);
-        if let Some(variants) = variants {
-            let mut types: Vec<Value> = Vec::new();
-            for variant in variants {
-                let variant = self.deref_shallow(variant);
-                let typ = variant.get("type").cloned().or_else(|| {
-                    variant
-                        .contains_key("properties")
-                        .then(|| Value::String("object".to_string()))
-                });
-                if let Some(typ) = typ {
-                    if !types.contains(&typ) {
-                        types.push(typ);
+    /// Each field of `shape`: its type (and format), and for a list its items' type. Nothing deeper.
+    fn outline_fields(&self, shape: &Shape) -> HashMap<String, Value> {
+        shape
+            .props
+            .iter()
+            .map(|(name, prop)| {
+                let field = self.shape(prop);
+                let mut out = Map::new();
+                if let Some(t) = field.type_value() {
+                    out.insert("type".to_string(), t);
+                }
+                if let Some(format) = &field.format {
+                    out.insert("format".to_string(), format.clone());
+                }
+                if field.is("array") {
+                    if let Some(t) = self.item_shape(&field).type_value() {
+                        out.insert("items".to_string(), json!({ "type": t }));
                     }
                 }
-            }
-            return match types.len() {
-                0 => None,
-                1 => types.pop(),
-                _ => Some(Value::Array(types)),
-            };
+                (name.clone(), Value::Object(out))
+            })
+            .collect()
+    }
+
+    /// A list: `type: array`, and its items' type and fields, one level.
+    fn list_outline(&self, shape: &Shape) -> Value {
+        let items = self.item_shape(shape);
+        let mut item = Map::new();
+        if let Some(t) = items.type_value() {
+            item.insert("type".to_string(), t);
         }
-        schema
-            .contains_key("properties")
-            .then(|| Value::String("object".to_string()))
+        let fields = self.outline_fields(&items);
+        if !fields.is_empty() {
+            item.insert(
+                "properties".to_string(),
+                Value::Object(fields.into_iter().collect()),
+            );
+        }
+        let mut out = Map::new();
+        out.insert("type".to_string(), json!("array"));
+        if !item.is_empty() {
+            out.insert("items".to_string(), Value::Object(item));
+        }
+        Value::Object(out)
+    }
+
+    /// The field of an object answer that holds the answer's list, as utcp finds it in an answer
+    /// ([`crate::answer_list::list_key`]): its `value`, `items`, `results` or `data` list, in that order, else its
+    /// only list of objects (with several, none).
+    fn list_key(&self, shape: &Shape) -> Option<String> {
+        let lists: Vec<(&String, Shape)> = shape
+            .props
+            .iter()
+            .map(|(name, prop)| (name, self.shape(prop)))
+            .filter(|(_, field)| field.is("array"))
+            .collect();
+        for key in crate::answer_list::LIST_KEYS {
+            if let Some((name, _)) = lists.iter().find(|(name, _)| name.as_str() == key) {
+                return Some((*name).clone());
+            }
+        }
+        let mut of_objects = lists
+            .iter()
+            .filter(|(_, field)| self.item_shape(field).is("object"));
+        match (of_objects.next(), of_objects.next()) {
+            (Some((name, _)), None) => Some((*name).clone()),
+            _ => None,
+        }
+    }
+}
+
+/// Ends the description of an answer that is an object or a list (GitHub's `get_content`: a file, or a directory's
+/// entries): the same words github-manuals writes. The answer's `type` is one name, so it is `object`, with `items`
+/// too.
+pub const ALSO_LIST: &str = "Can also be a list; its items' fields are under items.";
+
+/// Most `$ref`, `allOf`, `oneOf` and `anyOf` levels followed for one value's shape: a guard against cycles.
+const SHAPE_DEPTH: usize = 8;
+
+/// What a response schema says about one value, with `$ref`, `allOf`, `oneOf` and `anyOf` folded in: the types it
+/// declares (in order, each once), its first format, its own description, its fields (in order; the first
+/// declaration of a name wins) and the schemas of its list items.
+#[derive(Default)]
+struct Shape {
+    types: Vec<Value>,
+    format: Option<Value>,
+    description: Option<String>,
+    props: Vec<(String, Value)>,
+    items: Vec<Value>,
+}
+
+impl Shape {
+    /// The declared types, else `object` for a schema with only fields, `array` for one with only items.
+    fn kinds(&self) -> Vec<Value> {
+        if !self.types.is_empty() {
+            self.types.clone()
+        } else if !self.props.is_empty() {
+            vec![json!("object")]
+        } else if !self.items.is_empty() {
+            vec![json!("array")]
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn is(&self, kind: &str) -> bool {
+        self.kinds().iter().any(|k| k == kind)
+    }
+
+    /// `type` as declared: one name, or a list of names for several.
+    fn type_value(&self) -> Option<Value> {
+        let mut kinds = self.kinds();
+        match kinds.len() {
+            0 => None,
+            1 => kinds.pop(),
+            _ => Some(Value::Array(kinds)),
+        }
     }
 }
 
@@ -874,40 +969,6 @@ fn join_url(base: &str, path: &str) -> String {
     } else {
         format!("{}/{}", trimmed_base, trimmed_path)
     }
-}
-
-fn string_slice(value: Option<&Value>) -> Option<Vec<String>> {
-    value.and_then(|v| v.as_array()).map(|arr| {
-        let collected = arr
-            .iter()
-            .filter_map(|v| v.as_str().map(|s| s.to_string()))
-            .collect::<Vec<_>>();
-        if collected.is_empty() {
-            None
-        } else {
-            Some(collected)
-        }
-    })?
-}
-
-fn interface_slice(value: &Value) -> Option<Vec<Value>> {
-    value.as_array().map(|arr| {
-        if arr.is_empty() {
-            None
-        } else {
-            Some(arr.to_vec())
-        }
-    })?
-}
-
-fn cast_float(value: Option<&Value>) -> Option<f64> {
-    value.and_then(|v| {
-        if let Some(n) = v.as_f64() {
-            Some(n)
-        } else {
-            v.as_i64().map(|i| i as f64)
-        }
-    })
 }
 
 #[cfg(test)]
@@ -1218,7 +1279,6 @@ mod tests {
             json!({
                 "type": "object",
                 "description": "A repository",
-                "required": ["id"],
                 "properties": {
                     "id": {"type": "integer", "format": "int64"},
                     "owner": {"type": "object"},
@@ -1274,7 +1334,229 @@ mod tests {
         let outputs = serde_json::to_value(&create.outputs).unwrap();
         assert_eq!(
             outputs["properties"]["children"],
-            json!({"type": "array", "items": {"type": "object"}})
+            json!({"type": "array", "items": {"type": "object", "properties": {
+                "name": {"type": "string"},
+                "children": {"type": "array", "items": {"type": "object"}}
+            }}}),
+            "the answer's list (its only list of objects) shows its items' fields, one level"
+        );
+    }
+
+    /// A response shaped like Azure DevOps (`{count, value: [...]}`) and one shaped like GitHub (`{total_count,
+    /// workflow_runs: [...]}`), with nested objects in the items.
+    fn list_answers_converter() -> OpenApiConverter {
+        let spec = json!({
+            "info": {"title": "Lists"},
+            "servers": [{"url": "https://api.example.com"}],
+            "components": {"schemas": {
+                "team": {"type": "object", "properties": {
+                    "id": {"type": "string"}, "members": {"type": "array", "items": {"type": "object"}}}},
+                "project": {"type": "object", "properties": {
+                    "id": {"type": "string", "format": "uuid"},
+                    "name": {"type": "string"},
+                    "lastUpdateTime": {"type": "string", "format": "date-time"},
+                    "defaultTeam": {"$ref": "#/components/schemas/team"},
+                    "tags": {"type": "array", "items": {"type": "string"}}}},
+                "run": {"allOf": [
+                    {"type": "object", "properties": {"id": {"type": "integer"}}},
+                    {"properties": {"head_commit": {"$ref": "#/components/schemas/team"}}}]}
+            }},
+            "paths": {
+                "/projects": {"get": {"operationId": "get-projects", "responses": {"200": {
+                    "description": "Projects",
+                    "content": {"application/json": {"schema": {"type": "object", "properties": {
+                        "count": {"type": "integer"},
+                        "other": {"type": "array", "items": {"$ref": "#/components/schemas/team"}},
+                        "value": {"type": "array", "items": {"$ref": "#/components/schemas/project"}}
+                    }}}}}}}},
+                "/runs": {"get": {"operationId": "list-runs", "responses": {"200": {
+                    "description": "Runs",
+                    "content": {"application/json": {"schema": {"type": "object", "properties": {
+                        "total_count": {"type": "integer"},
+                        "labels": {"type": "array", "items": {"type": "string"}},
+                        "workflow_runs": {"type": "array", "items": {"$ref": "#/components/schemas/run"}}
+                    }}}}}}}},
+                "/pairs": {"get": {"operationId": "get-pairs", "responses": {"200": {
+                    "description": "Two lists, neither the answer's",
+                    "content": {"application/json": {"schema": {"type": "object", "properties": {
+                        "left": {"type": "array", "items": {"$ref": "#/components/schemas/team"}},
+                        "right": {"type": "array", "items": {"$ref": "#/components/schemas/team"}}
+                    }}}}}}}}
+            }
+        });
+        OpenApiConverter::new(spec, None, Some("lists".to_string()))
+    }
+
+    #[test]
+    fn the_answer_list_items_are_outlined_one_level() {
+        let manual = list_answers_converter().convert();
+
+        let projects = serde_json::to_value(&tool(&manual, "get-projects").outputs).unwrap();
+        assert_eq!(
+            projects,
+            json!({
+                "type": "object",
+                "description": "Projects",
+                "properties": {
+                    "count": {"type": "integer"},
+                    "other": {"type": "array", "items": {"type": "object"}},
+                    "value": {"type": "array", "items": {"type": "object", "properties": {
+                        "id": {"type": "string", "format": "uuid"},
+                        "name": {"type": "string"},
+                        "lastUpdateTime": {"type": "string", "format": "date-time"},
+                        "defaultTeam": {"type": "object"},
+                        "tags": {"type": "array", "items": {"type": "string"}}
+                    }}}
+                }
+            }),
+            "`value` is the list even beside another list of objects; nested objects stay `object`"
+        );
+
+        let runs = serde_json::to_value(&tool(&manual, "list-runs").outputs).unwrap();
+        assert_eq!(
+            runs["properties"]["workflow_runs"]["items"],
+            json!({"type": "object", "properties": {
+                "id": {"type": "integer"},
+                "head_commit": {"type": "object"}
+            }}),
+            "the only list of objects, its `allOf` merged"
+        );
+        assert_eq!(
+            runs["properties"]["labels"],
+            json!({"type": "array", "items": {"type": "string"}})
+        );
+
+        let pairs = serde_json::to_value(&tool(&manual, "get-pairs").outputs).unwrap();
+        for side in ["left", "right"] {
+            assert_eq!(
+                pairs["properties"][side],
+                json!({"type": "array", "items": {"type": "object"}}),
+                "with two lists of objects, neither is the answer's"
+            );
+        }
+    }
+
+    #[test]
+    fn an_outline_stays_small_however_deep_the_items_are() {
+        // 30 item fields, each an object of 30 objects of 30 fields: about 1.6 MB expanded.
+        let leaf: serde_json::Map<String, Value> = (0..30)
+            .map(|i| {
+                (
+                    format!("leaf_{i:02}"),
+                    json!({"type": "string", "description": "x".repeat(40)}),
+                )
+            })
+            .collect();
+        let mid: serde_json::Map<String, Value> = (0..30)
+            .map(|i| {
+                (
+                    format!("mid_{i:02}"),
+                    json!({"type": "object", "properties": leaf}),
+                )
+            })
+            .collect();
+        let item: serde_json::Map<String, Value> = (0..30)
+            .map(|i| {
+                (
+                    format!("field_{i:02}"),
+                    json!({"type": "object", "properties": mid}),
+                )
+            })
+            .collect();
+        let spec = json!({
+            "info": {"title": "Deep"},
+            "paths": {"/x": {"get": {"operationId": "get-x", "responses": {"200": {
+                "description": "Deep",
+                "content": {"application/json": {"schema": {"type": "object", "properties": {
+                    "value": {"type": "array", "items": {"type": "object", "properties": item}}
+                }}}}}}}}}
+        });
+        let manual = OpenApiConverter::new(spec, None, Some("deep".into())).convert();
+        let outputs = serde_json::to_string(&manual.tools[0].outputs).unwrap();
+        // Each item field costs its name and `{"type":"object"}`: about 40 bytes.
+        assert!(outputs.len() < 30 * 40 + 200, "{} bytes", outputs.len());
+    }
+
+    /// Answers shaped like GitHub's: a private or a public user (`oneOf` two objects), a file or a directory (`oneOf`
+    /// an object and a list), and an answer with a title, `required` and an enum.
+    fn alternatives_converter() -> OpenApiConverter {
+        let spec = json!({
+            "info": {"title": "Alternatives"},
+            "components": {"schemas": {
+                "private-user": {"type": "object", "description": "Private User", "properties": {
+                    "login": {"type": "string"}, "id": {"type": "integer", "format": "int64"},
+                    "plan": {"type": "object", "properties": {"seats": {"type": "integer"}}}}},
+                "public-user": {"type": "object", "description": "Public User", "properties": {
+                    "login": {"type": ["string", "null"]}, "name": {"type": "string"},
+                    "id": {"type": "string"}}},
+                "entry": {"type": "object", "properties": {
+                    "name": {"type": "string"}, "path": {"type": "string"}}}
+            }},
+            "paths": {
+                "/user": {"get": {"operationId": "get-user", "responses": {"200": {
+                    "description": "Response",
+                    "content": {"application/json": {"schema": {"oneOf": [
+                        {"$ref": "#/components/schemas/private-user"},
+                        {"$ref": "#/components/schemas/public-user"}]}}}}}}},
+                "/contents": {"get": {"operationId": "get-content", "responses": {"200": {
+                    "description": "Response",
+                    "content": {"application/json": {"schema": {"oneOf": [
+                        {"type": "array", "items": {"$ref": "#/components/schemas/entry"}},
+                        {"type": "object", "properties": {
+                            "content": {"type": "string"}, "encoding": {"type": "string"}}}]}}}}}}},
+                "/status": {"get": {"operationId": "get-status", "responses": {"200": {
+                    "description": "Status",
+                    "content": {"application/json": {"schema": {
+                        "type": "object", "title": "Status", "required": ["state"],
+                        "properties": {"state": {"type": "string", "enum": ["ok", "down"]},
+                                       "since": {"type": "string", "format": "date-time"}}}}}}}}}
+            }
+        });
+        OpenApiConverter::new(spec, None, Some("alt".into()))
+    }
+
+    #[test]
+    fn answer_alternatives_are_merged_and_an_object_or_list_says_so() {
+        let manual = alternatives_converter().convert();
+        let out = |name: &str| serde_json::to_value(&tool(&manual, name).outputs).unwrap();
+
+        assert_eq!(
+            out("get-user"),
+            json!({
+                "type": "object",
+                "description": "Response",
+                "properties": {
+                    "login": {"type": "string"},
+                    "id": {"type": "integer", "format": "int64"},
+                    "plan": {"type": "object"},
+                    "name": {"type": "string"}
+                }
+            }),
+            "every field of both, the first declaration winning; an alternative's description is not the answer's"
+        );
+
+        assert_eq!(
+            out("get-content"),
+            json!({
+                "type": "object",
+                "description": format!("Response. {ALSO_LIST}"),
+                "properties": {"content": {"type": "string"}, "encoding": {"type": "string"}},
+                "items": {"type": "object", "properties": {
+                    "name": {"type": "string"}, "path": {"type": "string"}}}
+            })
+        );
+
+        assert_eq!(
+            out("get-status"),
+            json!({
+                "type": "object",
+                "description": "Status",
+                "properties": {
+                    "state": {"type": "string"},
+                    "since": {"type": "string", "format": "date-time"}
+                }
+            }),
+            "no title, required or enum"
         );
     }
 }

@@ -1,3 +1,4 @@
+use crate::arguments::RequiredArgument;
 use crate::paths::{write_atomic, UtcpPaths};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -5,9 +6,9 @@ use std::fs;
 
 /// Format tag at the start of `search_index.bin`. Bump it whenever the layout or the meaning of a field changes (`4`:
 /// precomputed [`SearchWords`] replace the lowercased `search_blob`; `5`: `read_only`, `SearchWords::name_alt`, no
-/// repeated words): a file with another tag is treated as missing and rebuilt from the registry instead of failing to
-/// decode or giving stale results.
-pub const SEARCH_INDEX_MAGIC: [u8; 8] = *b"UTCPIDX5";
+/// repeated words; `6`: [`IndexedTool::required`]): a file with another tag is treated as missing and rebuilt from the
+/// registry instead of failing to decode or giving stale results.
+pub const SEARCH_INDEX_MAGIC: [u8; 8] = *b"UTCPIDX6";
 
 /// Compact pre-computed binary catalog stored in `search_index.bin` via `bincode`
 /// so `utcp list`, `utcp search`, and `utcp schema` execute synchronously in microseconds.
@@ -55,6 +56,10 @@ pub struct IndexedTool {
     /// The tool only reads: an HTTP `GET` or `HEAD`. Equal scores rank it before tools that change things.
     #[serde(default)]
     pub read_only: bool,
+    /// The arguments `utcp call` refuses the tool without ([`crate::arguments::required_arguments`]), which
+    /// `utcp search` shows after the name.
+    #[serde(default)]
+    pub required: Vec<RequiredArgument>,
 }
 
 /// A tool's searchable words, as [`words`] splits them. Each field is one string of words separated by
@@ -146,7 +151,7 @@ fn has(field: &str, word: &str) -> bool {
 /// or digit is followed by an uppercase letter (`getRepo`) and before the last capital of a run followed by a
 /// lowercase letter (`HTTPServer`). Only how text is written decides; there are no word lists, so every
 /// manual and language is searched the same way.
-fn words(text: &str) -> Vec<String> {
+pub(crate) fn words(text: &str) -> Vec<String> {
     let chars: Vec<char> = text.chars().collect();
     let mut out = Vec::new();
     let mut word = String::new();
@@ -209,6 +214,10 @@ pub struct ToolSummary {
     /// From a staged manual (`utcp search --staged`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub staged: bool,
+    /// The arguments a call must pass (`utcp search` only; `None` from `list` and from daemons of 0.2.8
+    /// and older, which do not send it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub required: Option<Vec<RequiredArgument>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -290,6 +299,7 @@ impl SearchIndex {
                 inputs: None,
                 outputs: None,
                 staged: false,
+                required: None,
             })
             .collect()
     }
@@ -378,6 +388,7 @@ impl SearchIndex {
             inputs,
             outputs,
             staged,
+            required: Some(t.required.clone()),
         }
     }
 }
@@ -562,6 +573,7 @@ mod tests {
             output_schema_json: r#"{"type":"object"}"#.to_string(),
             words: SearchWords::new(manual, name, desc, &[], ""),
             read_only: false,
+            required: Vec::new(),
         }
     }
 
@@ -910,7 +922,7 @@ mod tests {
         let tmp = tempfile::TempDir::new().unwrap();
         let paths = paths_in(tmp.path());
 
-        for old in [b"UTCPIDX2", b"UTCPIDX3"] {
+        for old in [b"UTCPIDX2", b"UTCPIDX3", b"UTCPIDX5"] {
             let mut bytes = old.to_vec();
             bytes.extend_from_slice(&[0u8; 64]);
             fs::write(&paths.search_index_file, &bytes).unwrap();

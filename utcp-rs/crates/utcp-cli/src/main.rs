@@ -640,14 +640,28 @@ impl std::error::Error for BatchItemsFailed {}
 
 /// Prints a batch's results, then fails with [`BatchItemsFailed`] when any item did.
 /// A failed item's `error` gets the hint `call` would give (a staged manual, similar tool names).
+/// An item whose `note_large` is set (it had no `fields`) and whose JSON answer is large gets a note
+/// naming the answer's fields, as `call` does.
 fn print_batch_results(
     mut results: Vec<utcp_core::catalog::BatchResultItem>,
+    note_large: &[bool],
     paths: &UtcpPaths,
     staged: bool,
     pretty: bool,
     compact: bool,
     caller: &str,
 ) -> Result<()> {
+    for (r, _) in results
+        .iter_mut()
+        .zip(note_large)
+        .filter(|(r, note)| r.ok && **note)
+    {
+        let large = r
+            .result
+            .as_ref()
+            .and_then(|result| utcp_core::answer_list::large_answer_note(result, &r.tool));
+        r.note = join_notes(r.note.take(), large);
+    }
     if results.iter().any(|r| !r.ok) {
         if let Ok(registry) = UtcpRegistryConfig::load(paths) {
             for r in results.iter_mut().filter(|r| !r.ok) {
@@ -841,6 +855,14 @@ fn run_cli() -> Result<()> {
                         IpcResponse::Ok {
                             data: IpcPayload::Tools(tools),
                         } => {
+                            // A daemon of 0.2.8 or older sends no required arguments: search the
+                            // index on disk instead, so every daemon prints the same rows.
+                            let tools = if tools.iter().any(|t| t.required.is_none()) {
+                                search_tools_sync(&paths, &query, limit, schemas, staged)
+                                    .unwrap_or(tools)
+                            } else {
+                                tools
+                            };
                             print_tool_summaries(&tools, json, schemas)?;
                             Ok(())
                         }
@@ -949,6 +971,9 @@ fn run_cli() -> Result<()> {
             } else {
                 Some(fields)
             };
+            // The tool's name helps choose the example in the large-answer note.
+            let note_large =
+                (!dry_run && !fields_given(fields_opt.as_deref())).then_some(target.as_str());
 
             if !cli.direct {
                 if !filters.is_empty() && !dry_run {
@@ -974,7 +999,14 @@ fn run_cli() -> Result<()> {
                     return match resp {
                         IpcResponse::Ok {
                             data: IpcPayload::CallResult(val),
-                        } => print_call_output(&val, out.as_ref(), pretty, compact, &caller),
+                        } => print_call_output(
+                            &val,
+                            out.as_ref(),
+                            pretty,
+                            compact,
+                            &caller,
+                            note_large,
+                        ),
                         IpcResponse::Error { message } => Err(with_staged_hint(
                             anyhow!(message),
                             &paths,
@@ -1017,7 +1049,7 @@ fn run_cli() -> Result<()> {
                         log,
                         None,
                     );
-                    print_call_output(&val, out.as_ref(), pretty, compact, &caller)
+                    print_call_output(&val, out.as_ref(), pretty, compact, &caller, note_large)
                 }
                 Err(err) => {
                     let detail = activity_detail(&format!("{:#}", err), &load_env_map(&paths));
@@ -1086,6 +1118,10 @@ fn run_cli() -> Result<()> {
             let started = Instant::now();
             let caller = detect_caller();
             let count = items.len();
+            let note_large: Vec<bool> = items
+                .iter()
+                .map(|item| !fields_given(item.fields.as_deref()))
+                .collect();
 
             if !cli.direct {
                 if items.iter().any(|item| !item.filters.is_empty()) {
@@ -1107,7 +1143,15 @@ fn run_cli() -> Result<()> {
                     return match resp {
                         IpcResponse::Ok {
                             data: IpcPayload::BatchResults(results),
-                        } => print_batch_results(results, &paths, staged, pretty, compact, &caller),
+                        } => print_batch_results(
+                            results,
+                            &note_large,
+                            &paths,
+                            staged,
+                            pretty,
+                            compact,
+                            &caller,
+                        ),
                         IpcResponse::Error { message } => Err(anyhow!(message)),
                         _ => Err(anyhow!("Unexpected IPC response payload")),
                     };
@@ -1136,7 +1180,15 @@ fn run_cli() -> Result<()> {
                 log,
                 detail,
             );
-            print_batch_results(results, &paths, staged, pretty, compact, &caller)
+            print_batch_results(
+                results,
+                &note_large,
+                &paths,
+                staged,
+                pretty,
+                compact,
+                &caller,
+            )
         }
 
         Commands::Daemon { action } => match action {
@@ -2842,7 +2894,8 @@ struct SchemaPart<'a> {
 }
 
 /// `utcp schema`: the tool's schema with large inputs shortened (see [`utcp_core::schema_outline`]), or the
-/// part at `--path`. When parts were collapsed, a note on stderr says how to see them.
+/// part at `--path`. When parts were collapsed, a note on stderr says how to see them; when the outputs
+/// describe the answer's list, another names it with a `--fields` example.
 fn print_schema(schema: &ToolSchemaDetail, view: &SchemaView) -> Result<()> {
     use utcp_core::schema_outline::{outline, schema_at_path, SCHEMA_BUDGET_CHARS};
     let budget = if view.full {
@@ -2874,6 +2927,11 @@ fn print_schema(schema: &ToolSchemaDetail, view: &SchemaView) -> Result<()> {
         None => {
             let shown = outline(&schema.inputs, "", budget);
             note(shown.first_collapsed);
+            if let Some(answer) =
+                utcp_core::answer_list::schema_answer_note(&schema.outputs, &schema.name)
+            {
+                eprintln!("note: {answer}");
+            }
             let whole = ToolSchemaDetail {
                 inputs: shown.inputs,
                 ..schema.clone()
@@ -2883,6 +2941,9 @@ fn print_schema(schema: &ToolSchemaDetail, view: &SchemaView) -> Result<()> {
     }
 }
 
+/// `list`/`search` tool rows: aligned in one column for a person at a terminal, else (an agent or a
+/// pipe) each row as `* name(args)  summary`, with two spaces and no padding, since padding costs an
+/// agent tokens and tells it nothing.
 fn print_tool_summaries(tools: &[ToolSummary], as_json: bool, with_schemas: bool) -> Result<()> {
     if as_json || with_schemas {
         println!("{}", serde_json::to_string_pretty(tools)?);
@@ -2893,26 +2954,71 @@ fn print_tool_summaries(tools: &[ToolSummary], as_json: bool, with_schemas: bool
         return Ok(());
     }
     let color = color_enabled();
-    let width = tool_name_width(tools);
+    let width = if align_columns() {
+        tool_name_width(tools)
+    } else {
+        0
+    };
     for t in tools {
         println!("{}", tool_line(t, width, color));
     }
     Ok(())
 }
 
-/// Longest name a `list`/`search` row pads to; a longer name keeps its two spaces and pushes its
+/// Whether text output pads its columns: only when stdout is a terminal (a person reading). Agents
+/// read through a pipe, where padding is only tokens.
+fn align_columns() -> bool {
+    std::io::stdout().is_terminal()
+}
+
+/// Longest name a `list` row pads to at a terminal; a longer name keeps its two spaces and pushes its
 /// own description right, instead of pushing every row.
 const TOOL_NAME_MAX_WIDTH: usize = 60;
 
-/// The column the descriptions start in: the longest tool name shown, up to
-/// [`TOOL_NAME_MAX_WIDTH`].
+/// [`TOOL_NAME_MAX_WIDTH`] for `search` rows, whose names carry their required arguments. Estimated
+/// from the inputs of 1,973 installed tools (2026-11-30): the name and its arguments are 63 characters
+/// at the median, and 12% of the tools are longer than this.
+const SEARCH_NAME_MAX_WIDTH: usize = 90;
+
+/// The column the descriptions start in: the longest tool name shown (with its required arguments
+/// in `search`), up to [`TOOL_NAME_MAX_WIDTH`] or [`SEARCH_NAME_MAX_WIDTH`].
 fn tool_name_width(tools: &[ToolSummary]) -> usize {
+    let max = if tools.iter().any(|t| t.required.is_some()) {
+        SEARCH_NAME_MAX_WIDTH
+    } else {
+        TOOL_NAME_MAX_WIDTH
+    };
     tools
         .iter()
-        .map(|t| t.name.chars().count())
-        .filter(|&n| n <= TOOL_NAME_MAX_WIDTH)
+        .map(|t| t.name.chars().count() + signature(t).chars().count())
+        .filter(|&n| n <= max)
         .max()
         .unwrap_or(0)
+}
+
+/// Most required arguments a `search` row names before `+N more`.
+const SIGNATURE_MAX_ARGS: usize = 4;
+
+/// What a `search` row shows after the tool name: the arguments a call must pass, as in
+/// `(project, buildId: integer)` (a type only when it is not `string`), at most
+/// [`SIGNATURE_MAX_ARGS`] and then `+N more`; `()` for none. Empty in `list` rows and from daemons
+/// that send no required arguments.
+fn signature(t: &ToolSummary) -> String {
+    let Some(required) = &t.required else {
+        return String::new();
+    };
+    let mut parts: Vec<String> = required
+        .iter()
+        .take(SIGNATURE_MAX_ARGS)
+        .map(|a| match a.type_.as_str() {
+            "string" | "any" => a.name.clone(),
+            other => format!("{}: {other}", a.name),
+        })
+        .collect();
+    if required.len() > SIGNATURE_MAX_ARGS {
+        parts.push(format!("+{} more", required.len() - SIGNATURE_MAX_ARGS));
+    }
+    format!("({})", parts.join(", "))
 }
 
 /// One `utcp list` row per manual: active ones, then staged ones (only those with `--staged`).
@@ -2962,11 +3068,15 @@ fn print_manual_summaries(paths: &UtcpPaths, staged_only: bool, as_json: bool) -
         println!("{empty}");
         return Ok(());
     }
-    let width = rows
-        .iter()
-        .map(|r| r.name.chars().count())
-        .max()
-        .unwrap_or(0);
+    let aligned = align_columns();
+    let width = if aligned {
+        rows.iter()
+            .map(|r| r.name.chars().count())
+            .max()
+            .unwrap_or(0)
+    } else {
+        0
+    };
     let color = color_enabled();
     let mut heading = None;
     for r in &rows {
@@ -2982,34 +3092,44 @@ fn print_manual_summaries(paths: &UtcpPaths, staged_only: bool, as_json: bool) -
             println!("{section}:");
             heading = Some(section);
         }
-        let pad = width - r.name.chars().count();
-        let tools = format!("{} tool{}", r.tools, if r.tools == 1 { "" } else { "s" });
-        let hint = r
-            .hint
-            .as_deref()
-            .map(|h| format!("  {h}"))
-            .unwrap_or_default();
-        println!(
-            "* {}{:pad$}  {tools:>10}{hint}",
-            paint(&r.name, BLUE, color),
-            ""
-        );
+        println!("{}", manual_line(r, width, aligned, color));
     }
     Ok(())
 }
 
+/// One `utcp list` manual row: `* name  N tools  hint`. At a terminal (`aligned`) the name is padded
+/// to `width` and the count right-aligned, so the hints line up; through a pipe there is no padding.
+fn manual_line(r: &ManualSummary, width: usize, aligned: bool, color: bool) -> String {
+    let pad = width.saturating_sub(r.name.chars().count());
+    let tools = format!("{} tool{}", r.tools, if r.tools == 1 { "" } else { "s" });
+    let count_width = if aligned { 10 } else { 0 };
+    let hint = r
+        .hint
+        .as_deref()
+        .map(|h| format!("  {h}"))
+        .unwrap_or_default();
+    format!(
+        "* {}{:pad$}  {tools:>count_width$}{hint}",
+        paint(&r.name, BLUE, color),
+        ""
+    )
+}
+
 /// One `list`/`search` row: a bullet, so a long description that wraps is not mistaken for a new
-/// tool, then the tool name (blue in a terminal) padded to `width`, the protocol when it is not
-/// HTTP, `[staged]` for a staged tool, and the description's first sentence.
+/// tool, then the tool name (blue in a terminal) with its required arguments in `search` (see
+/// [`signature`]), padded to `width` (0 through a pipe: no padding, see [`align_columns`]), two
+/// spaces, the protocol when it is not HTTP, `[staged]` for a staged tool, and the description's
+/// first sentence.
 fn tool_line(t: &ToolSummary, width: usize, color: bool) -> String {
-    let pad = width.saturating_sub(t.name.chars().count());
+    let signature = signature(t);
+    let pad = width.saturating_sub(t.name.chars().count() + signature.chars().count());
     let protocol = if t.protocol.eq_ignore_ascii_case("http") {
         String::new()
     } else {
         format!("[{}] ", t.protocol)
     };
     format!(
-        "* {}{:pad$}  {protocol}{}{}",
+        "* {}{signature}{:pad$}  {protocol}{}{}",
         paint(&t.name, BLUE, color),
         "",
         if t.staged { "[staged] " } else { "" },
@@ -3195,16 +3315,21 @@ fn describe_limit(mb: Option<u64>, key: &str) -> String {
 }
 
 /// A call's answer: nothing more when `--out -` already wrote a file's bytes to stdout. A `--where`
-/// note goes to stderr; stdout is the answer as it would be without it.
+/// note goes to stderr; stdout is the answer as it would be without it. With `note_large` (the tool, given no
+/// `--fields`, not a dry run), a large JSON answer also gets a note naming its fields
+/// ([`utcp_core::answer_list::large_answer_note`]).
 fn print_call_output(
     val: &Value,
     out: Option<&OutTarget>,
     pretty: bool,
     compact: bool,
     caller: &str,
+    note_large: Option<&str>,
 ) -> Result<()> {
     let mut shaped = utcp_core::transfer::ShapedAnswer::from_value(val.clone());
-    if let Some(note) = shaped.note.take() {
+    let large =
+        note_large.and_then(|tool| utcp_core::answer_list::large_answer_note(&shaped.result, tool));
+    if let Some(note) = join_notes(shaped.note.take(), large) {
         eprintln!("note: {note}");
     }
     let val = &shaped.into_value();
@@ -3215,6 +3340,19 @@ fn print_call_output(
         return Ok(());
     }
     print_json_output(val, pretty, compact, caller)
+}
+
+/// Notes joined with `; `, the earlier first.
+fn join_notes(first: Option<String>, then: Option<String>) -> Option<String> {
+    match (first, then) {
+        (Some(a), Some(b)) => Some(format!("{a}; {b}")),
+        (a, b) => a.or(b),
+    }
+}
+
+/// Whether `--fields` (or a batch item's `fields`) names any path.
+fn fields_given(fields: Option<&[String]>) -> bool {
+    fields.is_some_and(|f| f.iter().any(|p| !p.trim().is_empty()))
 }
 
 fn print_json_output<T: serde::Serialize>(
@@ -3272,8 +3410,8 @@ fn maybe_log_direct(
 mod tests {
     use super::{
         append_hint, credential_lines, diff_tokens, format_uptime, name_patterns, paint,
-        render_word_diff, skill_tag, summary_line, tool_line, tool_name_width, word_diff, Span,
-        BLUE, GREEN,
+        render_word_diff, signature, skill_tag, summary_line, tool_line, tool_name_width,
+        word_diff, Span, BLUE, GREEN,
     };
     use utcp_core::catalog::CredentialStatus;
     use utcp_core::index::ToolSummary;
@@ -3385,6 +3523,7 @@ mod tests {
             inputs: None,
             outputs: None,
             staged: false,
+            required: None,
         };
         let plain = tool_line(&tool, 20, false);
         assert_eq!(plain, format!("* {:<20}  Fetch a user.", "pets.get_user"));
@@ -3418,6 +3557,143 @@ mod tests {
             tool_name_width(&[huge, short]),
             3,
             "very long names don't set it"
+        );
+    }
+
+    fn required(args: &[(&str, &str)]) -> Option<Vec<utcp_core::arguments::RequiredArgument>> {
+        Some(
+            args.iter()
+                .map(|(name, t)| utcp_core::arguments::RequiredArgument {
+                    name: name.to_string(),
+                    type_: t.to_string(),
+                })
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn search_rows_name_the_required_arguments() {
+        let tool = |name: &str, req| ToolSummary {
+            name: name.into(),
+            manual: "m".into(),
+            protocol: "http".into(),
+            description: "Get it.".into(),
+            tags: Vec::new(),
+            inputs: None,
+            outputs: None,
+            staged: false,
+            required: req,
+        };
+        let repo = tool(
+            "github_repos.get_repo",
+            required(&[("owner", "string"), ("repo", "string")]),
+        );
+        let build = tool(
+            "azdo_pipelines.get_build",
+            required(&[("project", "string"), ("buildId", "integer")]),
+        );
+        let none = tool("azdo_core.get_projects", required(&[]));
+        let many = tool(
+            "m.create",
+            required(&[
+                ("a", "string"),
+                ("b", "integer|string"),
+                ("c", "any"),
+                ("d", "array"),
+                ("e", "string"),
+                ("f", "object"),
+            ]),
+        );
+        assert_eq!(signature(&repo), "(owner, repo)");
+        assert_eq!(signature(&build), "(project, buildId: integer)");
+        assert_eq!(signature(&none), "()");
+        assert_eq!(
+            signature(&many),
+            "(a, b: integer|string, c, d: array, +2 more)"
+        );
+        assert_eq!(
+            signature(&tool("m.listed", None)),
+            "",
+            "list rows have none"
+        );
+
+        let rows = [repo, build, none];
+        let width = tool_name_width(&rows);
+        assert_eq!(
+            width,
+            "azdo_pipelines.get_build(project, buildId: integer)".len()
+        );
+        assert_eq!(
+            tool_line(&rows[0], width, false),
+            format!(
+                "* {:<width$}  Get it.",
+                "github_repos.get_repo(owner, repo)"
+            )
+        );
+        assert_eq!(
+            tool_line(&rows[2], width, true),
+            format!(
+                "* {}(){:pad$}  Get it.",
+                paint("azdo_core.get_projects", BLUE, true),
+                "",
+                pad = width - "azdo_core.get_projects()".len()
+            ),
+            "only the name is colored"
+        );
+        let long = tool(
+            "m.a_tool_with_a_long_name",
+            required(&[
+                ("first_long_argument", "string"),
+                ("second_long_argument", "integer"),
+            ]),
+        );
+        assert_eq!(
+            tool_name_width(&[long.clone(), rows[0].clone()]),
+            long.name.len() + signature(&long).len(),
+            "search rows pad to 90 characters, list rows to 60"
+        );
+        let huge = tool(&"x".repeat(85), required(&[("id", "integer")]));
+        assert_eq!(
+            tool_name_width(&[huge, rows[0].clone()]),
+            "github_repos.get_repo(owner, repo)".len()
+        );
+        // Through a pipe the width is 0: two spaces, no padding.
+        assert_eq!(
+            tool_line(&rows[1], 0, false),
+            "* azdo_pipelines.get_build(project, buildId: integer)  Get it."
+        );
+        assert_eq!(
+            tool_line(&rows[2], 0, false),
+            "* azdo_core.get_projects()  Get it."
+        );
+    }
+
+    #[test]
+    fn manual_rows_pad_only_at_a_terminal() {
+        let row = |name: &str, tools: usize, hint: Option<&str>| super::ManualSummary {
+            name: name.into(),
+            tools,
+            hint: hint.map(str::to_string),
+            staged: false,
+        };
+        let core = row("azdo_core", 92, Some("Azure DevOps core"));
+        let one = row("d2", 1, None);
+        assert_eq!(
+            super::manual_line(&core, 0, false, false),
+            "* azdo_core  92 tools  Azure DevOps core"
+        );
+        assert_eq!(super::manual_line(&one, 0, false, false), "* d2  1 tool");
+        assert_eq!(
+            super::manual_line(&one, 9, true, false),
+            format!("* {:<9}  {:>10}", "d2", "1 tool"),
+            "at a terminal: the name padded, the count right-aligned"
+        );
+        assert_eq!(
+            super::manual_line(&core, 9, true, false),
+            format!(
+                "* {:<9}  {:>10}  Azure DevOps core",
+                "azdo_core", "92 tools"
+            )
         );
     }
 

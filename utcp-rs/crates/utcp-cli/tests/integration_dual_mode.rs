@@ -3986,3 +3986,449 @@ async fn where_refuses_a_daemon_that_does_not_know_it() {
         "no call reached the daemon"
     );
 }
+
+/// stdout and stderr of a command that must succeed.
+fn run_ok_both(env: &IsolatedEnv, args: &[&str]) -> (String, String) {
+    let out = env.cmd().args(args).output().unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(
+        out.status.success() || args.first() == Some(&"batch"),
+        "utcp {args:?} failed: {stderr}"
+    );
+    (String::from_utf8_lossy(&out.stdout).into_owned(), stderr)
+}
+
+/// A manual whose tools need different arguments: two URL placeholders, a placeholder and an
+/// integer, none, and six (with a union type).
+fn signature_manual(env: &IsolatedEnv) -> String {
+    let tool = |name: &str, desc: &str, url: &str, inputs: Value| {
+        json!({"name": name, "description": desc, "inputs": inputs, "outputs": {"type": "object"},
+               "tool_call_template": {"call_template_type": "http", "http_method": "GET",
+                                      "url": format!("http://127.0.0.1:9{url}")}})
+    };
+    let manual = json!({
+        "manual_version": "1.0.0",
+        "utcp_version": "1.0.0",
+        "info": {"title": "sig", "version": "1"},
+        "tools": [
+            tool("get_repo", "Get a repository.", "/repos/{owner}/{repo}", json!({
+                "type": "object",
+                "properties": {"owner": {"type": "string"}, "repo": {"type": "string"},
+                               "per_page": {"type": "integer"}},
+                "required": ["owner", "repo"]})),
+            tool("get_build", "Get a build.", "/${ORG}/{project}/_apis/build/builds/{buildId}", json!({
+                "type": "object",
+                "properties": {"project": {"type": "string"}, "buildId": {"type": "integer"}},
+                "required": ["buildId", "project"]})),
+            tool("get_projects", "Get the projects.", "/_apis/projects", json!({
+                "type": "object", "properties": {"top": {"type": "integer"}}})),
+            tool("get_many", "Get many things.", "/many/{a}", json!({
+                "type": "object",
+                "properties": {"a": {"type": "string"},
+                               "b": {"oneOf": [{"type": "integer"}, {"type": "string"}]},
+                               "c": {"type": "string"}, "d": {"type": "array"},
+                               "e": {"type": "string"}, "f": {"type": "boolean"},
+                               "g": {"type": "string", "default": "x"}},
+                "required": ["a", "b", "c", "d", "e", "f", "g"]})),
+        ],
+    });
+    let path = env.tmp.path().join("sig.utcp.json");
+    std::fs::write(&path, manual.to_string()).unwrap();
+    path.display().to_string()
+}
+
+/// `search` names each tool's required arguments after its name (and in `--json`), the same through
+/// the daemon and in direct mode, and the list is the one `call` checks before sending.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn search_rows_name_the_required_arguments() {
+    let env = IsolatedEnv::new();
+    let manual = signature_manual(&env);
+    run_ok(&env, &["register", "sig", &manual]);
+
+    run_ok(&env, &["daemon", "start"]);
+    let daemon_text = run_ok(&env, &["search", "get", "--limit", "10"]);
+    let daemon_json = run_ok(&env, &["search", "get", "--json"]);
+    run_ok(&env, &["daemon", "stop"]);
+    let direct_text = run_ok(&env, &["--direct", "search", "get", "--limit", "10"]);
+    let direct_json = run_ok(&env, &["--direct", "search", "get", "--json"]);
+    assert_eq!(daemon_text, direct_text);
+    assert_eq!(daemon_json, direct_json);
+
+    let row = |name: &str| {
+        direct_text
+            .lines()
+            .find(|l| l.starts_with(&format!("* sig.{name}(")))
+            .unwrap_or_else(|| panic!("no row for {name}:\n{direct_text}"))
+            .to_string()
+    };
+    // Through a pipe (as agents read it): exactly two spaces after the name and its arguments, no
+    // alignment padding.
+    assert_eq!(
+        row("get_repo"),
+        "* sig.get_repo(owner, repo)  Get a repository."
+    );
+    assert_eq!(
+        row("get_build"),
+        "* sig.get_build(project, buildId: integer)  Get a build."
+    );
+    assert_eq!(
+        row("get_projects"),
+        "* sig.get_projects()  Get the projects."
+    );
+    assert_eq!(
+        row("get_many"),
+        "* sig.get_many(a, b: integer|string, c, d: array, +2 more)  Get many things."
+    );
+    assert!(!direct_text.contains("   "), "no padding: {direct_text}");
+
+    let tools: Value = serde_json::from_str(&direct_json).unwrap();
+    let build = tools
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "sig.get_build")
+        .unwrap();
+    assert_eq!(
+        build["required"],
+        json!([{"name": "project", "type": "string"}, {"name": "buildId", "type": "integer"}])
+    );
+    let many = tools
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "sig.get_many")
+        .unwrap();
+    assert_eq!(
+        many["required"].as_array().unwrap().len(),
+        6,
+        "the full list"
+    );
+    assert_eq!(
+        many["required"][1],
+        json!({"name": "b", "type": "integer|string"})
+    );
+
+    // `call` refuses exactly those when none is passed.
+    let out = env
+        .cmd()
+        .env("ORG", "o")
+        .args(["--direct", "call", "sig.get_build", "{}"])
+        .output()
+        .unwrap();
+    let e = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        e.contains("missing required arguments: buildId, project."),
+        "{e}"
+    );
+    // `list` rows show no arguments, and like every tool or manual list through a pipe, no padding:
+    // `list <manual>`, `list --tools`, the `--staged` forms and the manuals list.
+    let has_line = |text: &str, line: &str| text.lines().any(|l| l == line);
+    let list = run_ok(&env, &["list", "sig"]);
+    assert!(has_line(&list, "* sig.get_build  Get a build."), "{list}");
+    let all = run_ok(&env, &["list", "--tools"]);
+    assert!(has_line(&all, "* sig.get_repo  Get a repository."), "{all}");
+    run_ok(&env, &["stage", "sig2", &manual]);
+    let staged = run_ok(&env, &["list", "sig2", "--staged"]);
+    assert!(
+        has_line(&staged, "* sig2.get_projects  Get the projects."),
+        "{staged}"
+    );
+    let staged_search = run_ok(
+        &env,
+        &["search", "--staged", "get projects", "--limit", "1"],
+    );
+    assert!(
+        staged_search.starts_with("* sig") && staged_search.contains(".get_projects()  "),
+        "{staged_search}"
+    );
+    let manuals = run_ok(&env, &["list"]);
+    assert!(has_line(&manuals, "* sig  4 tools"), "{manuals}");
+    assert!(has_line(&manuals, "* sig2  4 tools"), "{manuals}");
+    for text in [&list, &all, &staged, &staged_search, &manuals] {
+        assert!(!text.contains("   "), "no padding: {text}");
+    }
+}
+
+/// A daemon of 0.2.8 or older sends search results without required arguments: the CLI searches
+/// the index on disk instead, so the rows are the same as with a current daemon.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn search_through_an_older_daemon_still_names_the_required_arguments() {
+    let env = IsolatedEnv::new();
+    let manual = signature_manual(&env);
+    run_ok(&env, &["register", "sig", &manual]);
+    let direct = run_ok(&env, &["--direct", "search", "get_repo", "--limit", "2"]);
+    assert!(direct.contains("sig.get_repo(owner, repo)"), "{direct}");
+
+    let old_tool = json!({"name": "sig.get_repo", "manual": "sig", "protocol": "http",
+                          "description": "Get a repository."});
+    let reply = json!({"status": "ok", "data": {"kind": "tools", "value": [old_tool]}});
+    let _ = std::fs::remove_file(env.tmp.path().join("utcp-test.sock"));
+    let server = capture_ipc_requests(&env, vec![reply]);
+    let through_old = run_ok(&env, &["search", "get_repo", "--limit", "2"]);
+    let seen = server.join().unwrap();
+    assert_eq!(seen[0]["command"]["type"], "search", "it asked the daemon");
+    assert_eq!(through_old, direct);
+}
+
+/// Answers for the large-answer note: an Azure DevOps-like list over 8,000 characters, a small
+/// one, a large object, and large text.
+async fn spawn_large_answer_api() -> String {
+    let projects = || async {
+        let value: Vec<Value> = (0..30)
+            .map(|i| {
+                json!({"id": format!("{i:04}"), "name": format!("Project {i}"),
+                       "description": "d".repeat(300), "state": "wellFormed",
+                       "url": format!("https://example.test/projects/{i}")})
+            })
+            .collect();
+        Json(json!({"count": 30, "value": value}))
+    };
+    let object = || async {
+        let mut map = serde_json::Map::new();
+        for i in 0..10 {
+            map.insert(format!("part_{i}"), json!("p".repeat(1000)));
+        }
+        map.insert("title".into(), json!("A big one"));
+        Json(Value::Object(map))
+    };
+    let app = Router::new()
+        .route("/projects", get(projects))
+        .route(
+            "/small",
+            get(|| async { Json(json!({"count": 1, "value": [{"id": "1", "name": "a"}]})) }),
+        )
+        .route("/object", get(object))
+        .route(
+            "/prs",
+            get(|| async {
+                let value: Vec<Value> = (0..30)
+                    .map(|i| {
+                        json!({"artifactId": format!("vstfs:///{i}"), "pullRequestId": i,
+                               "codeReviewId": i, "title": "t".repeat(300), "status": "active"})
+                    })
+                    .collect();
+                Json(json!({"count": 30, "value": value}))
+            }),
+        )
+        .route("/text", get(|| async { "t".repeat(20_000) }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    format!("http://{}", addr)
+}
+
+/// A JSON answer over 8,000 characters without `--fields` gets a note naming its list, its fields
+/// and a `--fields` example, on `call` and on each `batch` item, through the daemon and in direct
+/// mode. The answer itself is unchanged; `--fields`, a small answer, text and `--out` get none.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn large_answers_name_their_fields() {
+    let env = IsolatedEnv::new();
+    let base = spawn_large_answer_api().await;
+    let manual = json!({
+        "manual_version": "1.0.0",
+        "utcp_version": "1.0.0",
+        "info": {"title": "big", "version": "1"},
+        "tools": [
+            get_tool("projects", format!("{base}/projects")),
+            get_tool("small", format!("{base}/small")),
+            get_tool("object", format!("{base}/object")),
+            get_tool("text", format!("{base}/text")),
+            get_tool("get_pull_requests_by_project", format!("{base}/prs")),
+        ],
+    });
+    let path = env.tmp.path().join("big.utcp.json");
+    let mut manual = manual;
+    manual["tools"][0]["outputs"] = json!({"type": "object", "properties": {
+        "count": {"type": "integer"},
+        "value": {"type": "array", "items": {"type": "object", "properties": {
+            "id": {"type": "string"}, "name": {"type": "string"},
+            "description": {"type": "string"}, "state": {"type": "string"},
+            "url": {"type": "string"}}}}}});
+    std::fs::write(&path, manual.to_string()).unwrap();
+    run_ok(&env, &["register", "big", &path.display().to_string()]);
+    let batch_file = env.tmp.path().join("batch.json");
+    std::fs::write(
+        &batch_file,
+        json!([
+            {"id": "a", "tool": "big.projects"},
+            {"id": "b", "tool": "big.projects", "fields": "value.id"},
+            {"id": "c", "tool": "big.small"}
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    let out_file = env.tmp.path().join("projects.json");
+
+    let mut seen: Vec<(String, String)> = Vec::new();
+    for (label, mode) in [("daemon", &[][..]), ("direct", &["--direct"][..])] {
+        if label == "daemon" {
+            run_ok(&env, &["daemon", "start"]);
+        } else {
+            run_ok(&env, &["daemon", "stop"]);
+        }
+        let run = |args: &[&str]| run_ok_both(&env, &[mode, args].concat());
+
+        // `schema` points to the list its outputs describe, with the same example.
+        let (_, stderr) = run(&["schema", "big.projects"]);
+        assert!(
+            stderr.contains(
+                "note: the answer's list is in value (5 fields per item, see outputs); to keep \
+                 fewer: --fields value.name,value.id"
+            ),
+            "{label}: {stderr}"
+        );
+        let (_, stderr) = run(&["schema", "big.small"]);
+        assert!(!stderr.contains("note:"), "{label}: {stderr}");
+
+        let (stdout, stderr) = run(&["call", "big.projects"]);
+        let answer: Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(answer["count"], 30, "{label}: the answer is unchanged");
+        assert_eq!(answer["value"].as_array().unwrap().len(), 30);
+        let note = stderr
+            .lines()
+            .find(|l| l.starts_with("note: the answer is "))
+            .unwrap_or_else(|| panic!("{label}: no note in {stderr}"));
+        assert!(
+            note.ends_with(
+                "(30 items in value); their fields: name, id, description, state, url; \
+                 to keep fewer: --fields value.name,value.id"
+            ),
+            "{label}: {note}"
+        );
+        seen.push((label.to_string(), note.to_string()));
+
+        // The example works, and with `--fields` there is no note.
+        let (stdout, stderr) = run(&["call", "big.projects", "--fields", "value.name,value.id"]);
+        assert!(stdout.len() < 2_000, "{label}: {stdout}");
+        assert!(!stderr.contains("the answer is"), "{label}: {stderr}");
+
+        let (_, stderr) = run(&["call", "big.object"]);
+        assert!(
+            stderr.contains("; its fields: title, part_0,")
+                && stderr.contains("to keep fewer: --fields title,part_0"),
+            "{label}: {stderr}"
+        );
+        for quiet in [&["call", "big.small"][..], &["call", "big.text"][..]] {
+            let (_, stderr) = run(quiet);
+            assert!(
+                !stderr.contains("the answer is"),
+                "{label} {quiet:?}: {stderr}"
+            );
+        }
+        let (stdout, stderr) = run(&[
+            "call",
+            "big.projects",
+            "--out",
+            &out_file.display().to_string(),
+        ]);
+        assert!(stdout.contains("\"type\":\"file\""), "{label}: {stdout}");
+        assert!(
+            !stderr.contains("the answer is"),
+            "{label}: a file answer: {stderr}"
+        );
+
+        let (stdout, _) = run(&["batch", "--file", &batch_file.display().to_string()]);
+        let items: Value = serde_json::from_str(&stdout).unwrap();
+        let note = items[0]["note"].as_str().unwrap_or_default();
+        assert!(
+            note.contains("(30 items in value)") && note.ends_with("--fields value.name,value.id"),
+            "{label}: {items}"
+        );
+        assert!(
+            items[1].get("note").is_none(),
+            "{label}: has fields: {}",
+            items[1]
+        );
+        assert!(
+            items[2].get("note").is_none(),
+            "{label}: small: {}",
+            items[2]
+        );
+    }
+    assert_eq!(seen[0].1, seen[1].1, "the same note in both modes");
+
+    // The example's identifier follows the tool's name, on `call`, `batch` and `schema` alike.
+    let prs_batch = env.tmp.path().join("prs.json");
+    std::fs::write(
+        &prs_batch,
+        json!([{"tool": "big.get_pull_requests_by_project"}]).to_string(),
+    )
+    .unwrap();
+    let mut prs = manual.clone();
+    prs["tools"][4]["outputs"] = json!({"type": "object", "properties": {
+        "count": {"type": "integer"},
+        "value": {"type": "array", "items": {"type": "object", "properties": {
+            "artifactId": {"type": "string"}, "pullRequestId": {"type": "integer"},
+            "title": {"type": "string"}}}}}});
+    std::fs::write(&path, prs.to_string()).unwrap();
+    run_ok(&env, &["register", "big", &path.display().to_string()]);
+    for mode in [&[][..], &["--direct"][..]] {
+        if mode.is_empty() {
+            run_ok(&env, &["daemon", "start"]);
+        } else {
+            run_ok(&env, &["daemon", "stop"]);
+        }
+        let run = |args: &[&str]| run_ok_both(&env, &[mode, args].concat());
+        let example = "to keep fewer: --fields value.title,value.pullRequestId";
+        let (_, stderr) = run(&["call", "big.get_pull_requests_by_project"]);
+        assert!(stderr.contains(example), "{mode:?}: {stderr}");
+        let (stdout, _) = run(&["batch", "--file", &prs_batch.display().to_string()]);
+        assert!(stdout.contains(example), "{mode:?}: {stdout}");
+        let (_, stderr) = run(&["schema", "big.get_pull_requests_by_project"]);
+        assert!(stderr.contains(example), "{mode:?}: {stderr}");
+    }
+}
+
+/// An answer that is an object or a list loads in either form, `object` with `properties` and `items`
+/// (what github-manuals and the OpenAPI import write) or a `type` list, prints as written, and gets
+/// the object-or-list note; through the daemon and in direct mode.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_object_or_list_answer_loads_in_either_form_and_is_noted() {
+    let env = IsolatedEnv::new();
+    let entry = json!({"type": "object", "properties": {
+        "name": {"type": "string"}, "path": {"type": "string"}, "sha": {"type": "string"}}});
+    let written = json!({"type": "object",
+        "description": "Can also be a list; its items' fields are under items.",
+        "properties": {"content": {"type": "string"}, "name": {"type": "string"}},
+        "items": entry});
+    let listed = json!({"type": ["object", "array"],
+        "properties": {"content": {"type": "string"}}, "items": entry});
+    let mut tool_a = get_tool("content_written", "http://127.0.0.1:9/a".into());
+    tool_a["outputs"] = written.clone();
+    let mut tool_b = get_tool("content_listed", "http://127.0.0.1:9/b".into());
+    tool_b["outputs"] = listed.clone();
+    let manual = json!({"manual_version": "1.0.0", "utcp_version": "1.0.0",
+        "info": {"title": "gc", "version": "1"}, "tools": [tool_a, tool_b]});
+    let path = env.tmp.path().join("gc.utcp.json");
+    std::fs::write(&path, manual.to_string()).unwrap();
+    run_ok(&env, &["register", "gc", &path.display().to_string()]);
+
+    for (label, mode) in [("daemon", &[][..]), ("direct", &["--direct"][..])] {
+        if label == "daemon" {
+            run_ok(&env, &["daemon", "start"]);
+        } else {
+            run_ok(&env, &["daemon", "stop"]);
+        }
+        for (tool, outputs) in [
+            ("gc.content_written", &written),
+            ("gc.content_listed", &listed),
+        ] {
+            let (stdout, stderr) = run_ok_both(&env, &[mode, &["schema", tool]].concat());
+            let schema: Value = serde_json::from_str(&stdout).unwrap();
+            assert_eq!(
+                &schema["outputs"], outputs,
+                "{label} {tool}: printed as written"
+            );
+            assert!(
+                stderr.contains(
+                    "note: the answer is an object or a list (as a list, 3 fields per item, see \
+                     outputs); to keep fewer: --fields name,path"
+                ),
+                "{label} {tool}: {stderr}"
+            );
+        }
+    }
+}

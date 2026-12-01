@@ -22,9 +22,10 @@ Find a tool, read its inputs, call it: `search` -> `schema` -> `call`. Every opt
 {{BIN_NAME}} schema <manual.tool>
 ```
 
-`search` prints the best matches, one line each; `list` the manuals with their hints, or one manual's tools;
-`schema` one tool's inputs. A long schema comes shortened, with a note: each deeper object is a `collapsed` line
-naming its fields; see one with `--path` (`--path body.process`).
+`search` prints the best matches, one line each, with the arguments a call needs in parentheses: when you know
+their values, call it directly. `list` prints the manuals with their hints, or one manual's tools; `schema` one
+tool's inputs (optional ones too) and its answer's fields (`outputs`). A long schema comes shortened, with a note:
+each deeper object is a `collapsed` line naming its fields; see one with `--path` (`--path body.process`).
 
 Staged manuals are being tested and are not active. Use them only when the user asks you to test one, with
 `--staged` on each command.
@@ -34,16 +35,17 @@ Staged manuals are being tested and are not active. Use them only when the user 
 {{CALL_EXAMPLES}}
 
 - **`--dry-run`** shows the request without sending it.
-- **`--fields id,name,commit.message`** keeps only those keys. Paths go through lists; for a wrapped list
+- **`--fields id,name,commit.message`** keeps only those keys; use it on lists, from the first call (`schema`
+  shows the answer's fields). Paths go through lists; for a wrapped list
   (`{"total_count": N, "workflow_runs": [...]}`) name the item keys directly.
 - **`--where 'path=a|b'`** keeps the list items that match, after the tool's own filter arguments (see `schema`).
   `~=` is contains, `^=` starts with, `!` before any of them keeps the others, and `>`, `>=`, `<`, `<=` compare
   numbers and dates (a date alone is that whole UTC day). Paths and values ignore case, and a missing field is
   `null`. Repeat it for more conditions. `total_count` still counts the whole list.
 - **Notes** (`note: ...` on stderr, `note` in `batch`) explain what utcp did: why an answer is empty or
-  unfiltered, which keys aren't in the schema, where a file went. When nothing matched, the note lists the values
-  the field has: fix the value rather than conclude there are none. An answer with a note is still a success, so
-  don't call again.
+  unfiltered, which keys aren't in the schema, where a file went, a large answer's fields. When nothing matched,
+  the note lists the values the field has: fix the value rather than conclude there are none. An answer with a
+  note is still a success, so don't call again.
 - **Pages:** a long list prints `{"result": ..., "next_page": {...}}`. For more, call again with your arguments
   plus those in `next_page`. Fetch more only when you need them, and say so when you stop early.
 - **Files** (an archive, a log, an image): the answer is `{"type": "file", "path": ...}`, saved to Downloads, or
