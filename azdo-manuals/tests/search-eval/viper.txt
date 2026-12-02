@@ -1,0 +1,188 @@
+# E second held-out set, 2026-12-01: Viper swarm writers (5 seats, independent), labels gpt-6-luna (catalog-only)
+list projects in the organization -> azdo_core.get_projects  # viper-consultant:0:0
+list pull requests in a git repository filtered by target branch -> azdo_git.get_pull_requests  # viper-consultant:1:0
+list builds with result failed for a pipeline -> azdo_pipelines.get_builds  # viper-consultant:2:0
+get the logs of a failed build -> azdo_pipelines.get_build_logs  # viper-consultant:2:1
+create work item bug -> azdo_work.create_work_item  # viper-consultant:3:0
+run a WIQL query for work items -> azdo_work.query_by_wiql  # viper-consultant:4:0
+get work items by ids batch -> azdo_work.get_work_items | azdo_work.get_work_items_batch  # viper-consultant:4:1
+get current iteration for a team -> azdo_work.get_team_iterations  # viper-consultant:5:0
+team iteration capacity -> azdo_work.get_capacities_with_identity_ref_and_totals  # viper-consultant:5:1
+set reviewer vote on pull request -> azdo_git.create_pull_request_reviewer | azdo_git.update_pull_request_reviewer  # viper-consultant:6:0
+queue a pipeline run with parameters -> azdo_pipelines.run_pipeline  # viper-consultant:7:0
+list release definitions -> azdo_pipelines.get_release_definitions  # viper-consultant:8:0
+create a release from a definition -> azdo_pipelines.create_release  # viper-consultant:8:1
+azure devops test runs for a build -> azdo_test.get_test_runs | azdo_test.query_test_runs | azdo_test.test_get_test_runs  # viper-consultant:9:0
+get test results of a run outcome failed -> azdo_test.get_test_results | azdo_test.test_get_test_results  # viper-consultant:9:1
+get wiki page content by path -> azdo_wiki_search.get_page  # viper-consultant:10:0
+search code across repositories for a text string -> azdo_wiki_search.fetch_code_search_results | azdo_wiki_search.fetch_scroll_code_search_results  # viper-consultant:11:0
+list service connections in a project -> azdo_admin.get_service_endpoints  # viper-consultant:12:0
+service endpoint permissions or roles -> azdo_admin.get_role_assignments  # viper-consultant:12:1
+check permissions of a user on a git repository -> azdo_admin.query_access_control_lists  # viper-consultant:13:0
+list group memberships for a user -> azdo_core.list_memberships | azdo_core.read_member_of  # viper-consultant:13:1
+github list pull requests for a repository -> github_issues_pulls.list_pull_requests  # viper-consultant:14:0
+re-run failed jobs of a workflow run -> github_actions.re_run_workflow_failed_jobs  # viper-consultant:15:0
+list workflow runs for a workflow -> github_actions.list_workflow_runs  # viper-consultant:16:0
+list artifacts for a workflow run -> github_actions.list_workflow_run_artifacts  # viper-consultant:16:1
+download artifact archive -> github_actions.download_artifact  # viper-consultant:16:2
+list secret scanning alerts for a repository -> github_security.list_secret_scanning_alerts_for_repo  # viper-consultant:18:0
+update secret scanning alert resolution -> github_security.update_secret_scanning_alert  # viper-consultant:18:1
+code scanning alerts for a repository by ref -> github_security.list_code_scanning_alerts_for_repo  # viper-consultant:19:0
+generate release notes -> github_repos.generate_release_notes  # viper-consultant:20:0
+create a release -> github_repos.create_release  # viper-consultant:20:1
+mark notifications as read -> github_users.mark_notifications_as_read  # viper-consultant:22:0
+search issues and pull requests -> github_search.search_issues_and_pull_requests  # viper-consultant:23:0
+get repository file contents -> github_repos.get_content | github_repos.get_raw_content  # viper-consultant:24:0
+create comment on a pull request -> github_issues_pulls.create_issue_comment  # viper-consultant:25:0
+list commits for a file path -> azdo_git.get_commits | azdo_git.get_commits_batch | github_repos.list_commits  # viper-consultant:27:0
+delete a branch -> azdo_git.update_refs | github_repos.delete_git_ref  # viper-consultant:28:0
+update ref delete branch -> azdo_git.update_refs | github_repos.delete_git_ref  # viper-consultant:28:1
+azure devops pull request comment thread -> azdo_git.create_thread  # viper-deep-research:0:0
+set reviewer vote pull request azure devops -> azdo_git.create_pull_request_reviewer | azdo_git.update_pull_request_reviewer  # viper-deep-research:0:1
+get open secret scanning alerts for a github repository -> github_security.list_secret_scanning_alerts_for_repo  # viper-deep-research:1:0
+failed test results for a test run -> azdo_test.get_test_results | azdo_test.test_get_test_results  # viper-deep-research:2:0
+create bug work item azure boards -> azdo_work.create_work_item  # viper-deep-research:2:1
+cancel workflow run -> github_actions.cancel_workflow_run  # viper-deep-research:3:0
+read a page from an azure devops project wiki -> azdo_wiki_search.get_page  # viper-deep-research:4:0
+list members of an azure devops team -> azdo_core.get_team_members_with_extended_properties  # viper-deep-research:4:1
+compare two tags or commits -> github_repos.compare_commits  # viper-deep-research:5:0
+create draft release github -> github_repos.create_release  # viper-deep-research:5:1
+trigger workflow dispatch github actions -> github_actions.create_workflow_dispatch  # viper-deep-research:5:2
+list builds for branch -> azdo_pipelines.get_builds | azdo_pipelines.get_latest_build | github_actions.list_workflow_runs_for_repo  # viper-deep-research:6:0
+get the logs of a failed build -> azdo_pipelines.get_build_log | azdo_pipelines.get_build_logs | azdo_pipelines.get_log | azdo_pipelines.get_logs | github_actions.download_step_logs_for_workflow_run_job  # viper-deep-research:6:1
+execute wiql query work items -> azdo_work.query_by_wiql  # viper-deep-research:8:0
+dismiss a code scanning alert in github with a comment -> github_security.update_code_scanning_alert  # viper-deep-research:9:0
+pending release approvals azure pipelines -> azdo_pipelines.get_approvals | azdo_pipelines.query_approvals  # viper-deep-research:10:0
+delete package version from azure artifacts feed -> azdo_artifacts.nuget_update_package_version  # viper-deep-research:12:0
+azure devops search code across repositories -> azdo_wiki_search.fetch_code_search_results | azdo_wiki_search.fetch_scroll_code_search_results  # viper-deep-research:14:0
+dependabot alerts -> github_security.list_dependabot_alerts_for_repo  # viper-deep-research:15:0
+work items in sprint iteration -> azdo_work.get_iteration_work_items  # viper-deep-research:16:0
+get team capacity for iteration azure boards -> azdo_work.get_capacities_with_identity_ref_and_totals  # viper-deep-research:16:1
+patch work item iteration path -> azdo_work.update_work_item  # viper-deep-research:16:2
+read file contents from repository at ref -> github_repos.get_content | github_repos.get_raw_content  # viper-deep-research:17:0
+list pull requests -> azdo_git.get_pull_requests | azdo_git.get_pull_requests_by_project | github_issues_pulls.list_pull_requests | github_search.search_issues_and_pull_requests  # viper-deep-research:19:0
+service endpoints in azure devops project -> azdo_admin.get_service_endpoints  # viper-deep-research:20:0
+unread notifications -> github_users.list_notifications_for_authenticated_user  # viper-deep-research:21:0
+list artifacts uploaded by a workflow run -> github_actions.list_workflow_run_artifacts  # viper-deep-research:22:0
+run pipeline on branch with parameters azure devops -> azdo_pipelines.run_pipeline  # viper-deep-research:23:0
+branch protection rules -> github_repos.get_branch_protection  # viper-deep-research:24:0
+query azure devops analytics for pipeline pass rate and duration -> azdo_analytics.query_pipeline_runs  # viper-deep-research:25:0
+github search issues and pull requests -> github_search.search_issues_and_pull_requests  # viper-deep-research:27:0
+lookup group descriptor azure devops -> azdo_core.query_subjects  # viper-deep-research:28:0
+git repository access control list permissions azure devops -> azdo_admin.query_access_control_lists  # viper-deep-research:28:1
+create pull request -> azdo_git.create_pull_request | github_issues_pulls.create_pull_request  # viper-deep-research:29:0
+request reviewers for pull request -> azdo_git.create_pull_request_reviewer | azdo_git.create_pull_request_reviewers | github_issues_pulls.request_pull_request_reviewers  # viper-deep-research:29:1
+add label to pull request -> azdo_git.create_pull_request_label | github_issues_pulls.add_issue_labels  # viper-deep-research:29:2
+list pull requests -> github_issues_pulls.list_pull_requests  # viper-fast-scout:0:0
+get build logs -> azdo_pipelines.get_build_logs | azdo_pipelines.get_logs  # viper-fast-scout:1:0
+list builds -> azdo_pipelines.get_builds  # viper-fast-scout:1:1
+create issue -> github_issues_pulls.create_issue  # viper-fast-scout:2:0
+azure devops list work items current sprint -> azdo_work.query_by_wiql  # viper-fast-scout:3:0
+get current iteration -> azdo_work.get_team_iterations  # viper-fast-scout:3:1
+list dependabot alerts -> github_security.list_dependabot_alerts_for_repo  # viper-fast-scout:4:0
+approve pull request azure devops -> azdo_git.create_pull_request_reviewer | azdo_git.update_pull_request_reviewer  # viper-fast-scout:5:0
+list commits for file path -> azdo_git.get_commits | azdo_git.get_commits_batch | github_repos.list_commits  # viper-fast-scout:6:0
+trigger github actions workflow dispatch -> github_actions.create_workflow_dispatch  # viper-fast-scout:7:0
+list azure devops projects -> azdo_core.get_projects  # viper-fast-scout:8:0
+list commits on branch -> github_repos.list_commits  # viper-fast-scout:9:0
+create work item bug -> azdo_work.create_work_item  # viper-fast-scout:10:0
+list secret scanning alerts -> github_security.list_secret_scanning_alerts_for_repo  # viper-fast-scout:11:0
+list test plans azure devops -> azdo_test.get_test_plans  # viper-fast-scout:12:0
+merge pull request -> github_issues_pulls.merge_pull_request  # viper-fast-scout:13:0
+cancel pipeline run -> azdo_pipelines.update_build  # viper-fast-scout:14:0
+cancel build -> azdo_pipelines.update_build  # viper-fast-scout:14:1
+search code -> azdo_wiki_search.fetch_code_search_results | github_search.search_code  # viper-fast-scout:15:0
+get wiki page content -> azdo_wiki_search.get_page  # viper-fast-scout:17:0
+create github release -> github_repos.create_release  # viper-fast-scout:18:0
+list package feed versions -> azdo_artifacts.get_packages  # viper-fast-scout:19:0
+azure artifacts packages -> azdo_artifacts.get_packages  # viper-fast-scout:19:1
+list unread notifications -> github_users.list_notifications_for_authenticated_user  # viper-fast-scout:20:0
+update work item state -> azdo_work.update_work_item  # viper-fast-scout:21:0
+list code scanning alerts -> github_security.list_code_scanning_alerts_for_repo  # viper-fast-scout:22:0
+list service connections azure devops -> azdo_admin.get_service_endpoints  # viper-fast-scout:23:0
+get user repository permissions -> github_repos.get_collaborator_permission_level  # viper-fast-scout:24:0
+delete branch -> github_repos.delete_git_ref  # viper-fast-scout:25:0
+delete git ref -> github_repos.delete_git_ref  # viper-fast-scout:25:1
+get test results for build -> azdo_test.query_test_results_report_for_build | azdo_test.test_query_test_results_report_for_build  # viper-fast-scout:26:0
+list pull requests where I am a reviewer azure devops -> azdo_git.get_pull_requests  # viper-heavy-architect:0:0
+list workflow runs for a branch -> github_actions.list_workflow_runs_for_repo  # viper-heavy-architect:1:0
+download logs for a failed job in a workflow run -> github_actions.download_job_logs_for_workflow_run  # viper-heavy-architect:1:1
+get current iteration for a team -> azdo_work.get_team_iterations  # viper-heavy-architect:2:0
+create work item -> azdo_work.create_work_item  # viper-heavy-architect:2:1
+rerun failed jobs -> github_actions.re_run_workflow_failed_jobs  # viper-heavy-architect:4:0
+list pending release approvals -> azdo_pipelines.get_approvals  # viper-heavy-architect:5:0
+approve release deployment -> azdo_pipelines.update_release_approval | azdo_pipelines.update_release_approvals  # viper-heavy-architect:5:1
+get test run statistics -> azdo_test.get_test_run_statistics | azdo_test.get_test_run_summary_by_outcome | azdo_test.test_get_test_run_statistics  # viper-heavy-architect:6:0
+list failed test results for a test run -> azdo_test.get_test_results | azdo_test.test_get_test_results  # viper-heavy-architect:6:1
+search code across all repositories -> azdo_wiki_search.fetch_code_search_results | github_search.search_code  # viper-heavy-architect:7:0
+create wiki page -> azdo_wiki_search.create_or_update_page  # viper-heavy-architect:8:0
+get branch protection settings -> github_repos.get_branch_protection  # viper-heavy-architect:9:0
+required status checks for a protected branch -> github_repos.get_all_status_check_contexts | github_repos.get_status_checks_protection  # viper-heavy-architect:9:1
+create issue comment -> github_issues_pulls.create_issue_comment  # viper-heavy-architect:10:0
+add labels to issue -> github_issues_pulls.add_issue_labels  # viper-heavy-architect:10:1
+list service endpoints in a project -> azdo_admin.get_service_endpoints  # viper-heavy-architect:11:0
+pipeline permissions for service connection -> azdo_pipelines.get_pipeline_permissions_for_resource  # viper-heavy-architect:11:1
+list team iterations -> azdo_work.get_team_iterations  # viper-heavy-architect:12:0
+analytics odata completed story points by iteration -> azdo_analytics.query_work_items  # viper-heavy-architect:12:1
+generate release notes between tags -> github_repos.generate_release_notes  # viper-heavy-architect:13:0
+create a release -> github_repos.create_release  # viper-heavy-architect:13:1
+list code scanning alerts for a repository -> github_security.list_code_scanning_alerts_for_repo  # viper-heavy-architect:14:0
+dismiss code scanning alert -> github_security.update_code_scanning_alert  # viper-heavy-architect:14:1
+list queued builds for a pipeline -> azdo_pipelines.get_builds  # viper-heavy-architect:16:0
+cancel a build -> azdo_pipelines.update_build  # viper-heavy-architect:16:1
+list notifications for the authenticated user -> github_users.list_notifications_for_authenticated_user  # viper-heavy-architect:17:0
+run pipeline with template parameters -> azdo_pipelines.run_pipeline  # viper-heavy-architect:18:0
+get saved query by path -> azdo_work.get_query  # viper-heavy-architect:20:0
+run wiql query -> azdo_work.query_by_id | azdo_work.query_by_wiql  # viper-heavy-architect:20:1
+get work items batch by ids -> azdo_work.get_work_items | azdo_work.get_work_items_batch  # viper-heavy-architect:20:2
+compare two tags commits -> github_repos.compare_commits  # viper-heavy-architect:21:0
+list package versions in a feed -> azdo_artifacts.get_package_versions  # viper-heavy-architect:22:0
+unlist nuget package version -> azdo_artifacts.nuget_update_package_version  # viper-heavy-architect:22:1
+find user by email -> azdo_core.query_subjects  # viper-heavy-architect:24:0
+add member to project security group -> azdo_admin.add_member_to_group | azdo_core.add_member | azdo_core.add_membership  # viper-heavy-architect:24:1
+search pull requests is:pr author:@me review:changes_requested -> github_search.search_issues_and_pull_requests  # viper-heavy-architect:25:0
+get readme of repository -> github_repos.get_readme  # viper-heavy-architect:26:0
+list branches -> azdo_git.get_branches | github_repos.list_branches  # viper-heavy-architect:26:1
+set reviewer vote on pull request -> azdo_git.create_pull_request_reviewer | azdo_git.update_pull_request_reviewer  # viper-heavy-architect:27:0
+update pull request auto complete merge strategy squash -> azdo_git.update_pull_request  # viper-heavy-architect:27:1
+restore deleted project azure devops -> azdo_core.update_project  # viper-heavy-architect:28:0
+list open pull requests in repository -> azdo_git.get_pull_requests  # viper-primary-builder:0:0
+azure devops list builds for pipeline -> azdo_pipelines.get_builds  # viper-primary-builder:1:0
+fetch logs for a failed build step -> azdo_pipelines.get_build_log | azdo_pipelines.get_log  # viper-primary-builder:1:1
+run wiql query work items -> azdo_work.query_by_wiql  # viper-primary-builder:2:0
+get work items by ids -> azdo_work.get_work_items | azdo_work.get_work_items_batch  # viper-primary-builder:2:1
+approve pull request reviewer vote -> azdo_git.create_pull_request_reviewer | azdo_git.update_pull_request_reviewer  # viper-primary-builder:3:0
+create comment thread on azure devops pull request -> azdo_git.create_thread  # viper-primary-builder:3:1
+azure devops list test plans -> azdo_test.get_test_plans  # viper-primary-builder:4:0
+list test runs for project -> azdo_test.get_test_runs | azdo_test.query_test_runs  # viper-primary-builder:4:1
+get failed test results for a test run -> azdo_test.get_test_results | azdo_test.test_get_test_results  # viper-primary-builder:4:2
+create a new work item in azure devops -> azdo_work.create_work_item  # viper-primary-builder:5:0
+list pending release approvals -> azdo_pipelines.get_approvals  # viper-primary-builder:6:0
+approve azure devops release deployment -> azdo_pipelines.update_release_approval | azdo_pipelines.update_release_approvals  # viper-primary-builder:6:1
+azure devops list package versions in feed -> azdo_artifacts.get_package_versions  # viper-primary-builder:7:0
+list wikis in azure devops project -> azdo_wiki_search.get_all_wikis  # viper-primary-builder:8:0
+get wiki page content by path -> azdo_wiki_search.get_page  # viper-primary-builder:8:1
+azure devops list service endpoints connections -> azdo_admin.get_service_endpoints  # viper-primary-builder:9:0
+azure devops list security groups in project -> azdo_core.ims_list_groups | azdo_core.list_groups  # viper-primary-builder:10:0
+list members of a security group -> azdo_admin.get_group_members | azdo_core.read_members | azdo_core.read_members_of  # viper-primary-builder:10:1
+cancel a running azure devops build -> azdo_pipelines.update_build  # viper-primary-builder:11:0
+list github actions workflow runs for branch -> github_actions.list_workflow_runs_for_repo  # viper-primary-builder:13:0
+compare two branches and show changed files on github -> github_repos.compare_commits  # viper-primary-builder:14:0
+merge pull request -> github_issues_pulls.merge_pull_request  # viper-primary-builder:15:0
+delete git ref branch github -> github_repos.delete_git_ref  # viper-primary-builder:15:1
+github list dependabot alerts for repository -> github_security.list_dependabot_alerts_for_repo  # viper-primary-builder:16:0
+list secret scanning alerts -> github_security.list_secret_scanning_alerts_for_repo  # viper-primary-builder:16:1
+dismiss update github code scanning alert -> github_security.update_code_scanning_alert  # viper-primary-builder:17:0
+create github release -> github_repos.create_release  # viper-primary-builder:18:0
+trigger github actions workflow_dispatch -> github_actions.create_workflow_dispatch  # viper-primary-builder:19:0
+get file contents from repository -> github_repos.get_content | github_repos.get_raw_content  # viper-primary-builder:22:0
+get my unread notifications on github -> github_users.list_notifications_for_authenticated_user  # viper-primary-builder:23:0
+list github issues filtered by label -> github_issues_pulls.list_issues_for_repo | github_search.search_issues_and_pull_requests  # viper-primary-builder:24:0
+list open pull requests in repo -> github_issues_pulls.list_pull_requests | github_search.search_issues_and_pull_requests  # viper-primary-builder:24:1
+get latest github release -> github_repos.get_latest_release  # viper-primary-builder:24:2
+code search across repositories -> azdo_wiki_search.fetch_code_search_results | github_search.search_code  # viper-primary-builder:26:0
+get pull request changed files diff -> github_issues_pulls.list_pull_request_files  # viper-primary-builder:27:0
+list pull request review comments -> github_issues_pulls.list_pull_request_review_comments  # viper-primary-builder:27:1
+create git branch from ref -> azdo_git.update_refs | github_repos.create_git_ref  # viper-primary-builder:28:0
+create pull request -> azdo_git.create_pull_request | github_issues_pulls.create_pull_request  # viper-primary-builder:28:1
+add reviewer to pull request -> azdo_git.create_pull_request_reviewer | azdo_git.create_pull_request_reviewers | github_issues_pulls.request_pull_request_reviewers  # viper-primary-builder:28:2

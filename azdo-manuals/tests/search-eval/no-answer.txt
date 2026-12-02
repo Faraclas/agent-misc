@@ -1,0 +1,72 @@
+# Queries no tool answers (labellers found none), "query  # id: task". Not a case file: for checking that
+# search notes the words no tool has (utcp search prints "no tool mentions ...").
+# dev
+list Copilot seat assignments for organization  # claude-sonnet-5.5:21:0: Check how many Copilot seats are used in our organization and who hasn't used it in 30 days
+copilot billing seats  # claude-sonnet-5.5:21:1: Check how many Copilot seats are used in our organization and who hasn't used it in 30 days
+list personal access tokens for user  # claude-sonnet-5.5:27:0: Rotate the personal access tokens of every user in the org that haven't been used in 90 days
+revoke personal access token  # claude-sonnet-5.5:27:1: Rotate the personal access tokens of every user in the org that haven't been used in 90 days
+restore database backup  # claude-sonnet-5.5:28:0: Restore the production database from yesterday's backup
+post message to Slack channel  # claude-sonnet-5.5:29:0: Send a Slack message to #releases announcing that v3.1.0 is out
+list organization dependabot alerts  # gemini-4-hydrogen:7:0: List all open critical Dependabot alerts across our acme-corp GitHub organization.
+list github organization self-hosted runners  # gemini-4-hydrogen:11:0: Check which self-hosted Actions runners are currently offline in the acme-corp organization.
+update branch protection rules github  # gemini-4-hydrogen:20:0: Update branch protection on main in acme/ledger-core to require two approving reviews and passing CI
+list github copilot seats for organization  # gemini-4-hydrogen:22:0: Pull the list of Copilot seat assignments and last activity timestamps for the acme-corp organizatio
+get kubernetes pod metrics  # gemini-4-hydrogen:28:0: Check CPU and memory usage for the checkout-api Kubernetes pods in our production cluster over the l
+post message to slack channel  # gemini-4-hydrogen:29:0: Send a message in the #release-coordination Slack channel saying code freeze starts at 5 PM.
+github organization dependabot alerts  # gemini-4-neon:5:0: List all open critical Dependabot alerts across the acme GitHub organization.
+github copilot billing seats for organization  # gemini-4-neon:14:0: See how many GitHub Copilot seats are currently assigned in the acme organization and who has not be
+restart kubernetes pods  # gemini-4-neon:27:0: Restart the staging Kubernetes pods for the checkout-api service.
+azure devops download meeting recording transcript  # gemini-4-neon:28:0: Download the video recording and transcript of yesterday's Payments sprint review meeting from Azure
+github download billing invoice pdf  # gemini-4-neon:29:0: Export a PDF invoice for last month's GitHub Enterprise billing and email it directly to accounts-pa
+send email with attachment  # gemini-4-neon:29:1: Export a PDF invoice for last month's GitHub Enterprise billing and email it directly to accounts-pa
+recover deleted file from local computer  # gpt-6-luna:4:0: I deleted a file from my laptop desktop. Recover it for me.
+list members of a GitHub organization  # gpt-6-luna:19:0: List the members of the acme GitHub organization.
+show GitHub Copilot organization seat assignments  # gpt-6-luna:21:0: How many Copilot seats are assigned in the acme organization, and to whom?
+restart the machine hosting an Azure DevOps self-hosted agent  # gpt-6-luna:29:0: Restart the physical machine hosting the self-hosted build agent in the Payments project.
+# test
+list dependabot alerts for organization  # claude-opus-5.5:16:0: Show me all critical Dependabot alerts across our GitHub organization.
+update branch protection rules  # claude-opus-5.5:22:0: Add branch protection on main requiring two approving reviews and passing status checks.
+list copilot seat assignments organization  # claude-opus-5.5:23:0: How many Copilot seats are assigned in our org, and who hasn't used it in 30 days?
+invite user to organization  # claude-opus-5.5:25:0: Invite jdoe to the acme org and add her to the platform-team team.
+add or update team membership  # claude-opus-5.5:25:1: Invite jdoe to the acme org and add her to the platform-team team.
+schedule meeting calendar invite  # claude-opus-5.5:28:0: Book a meeting room for tomorrow's sprint planning and send invites to the team.
+restart kubernetes pod  # claude-opus-5.5:29:0: Restart the production Kubernetes pod that's stuck in CrashLoopBackOff.
+assign github copilot seat to user in organization  # gemini-4-argon:6:0: Assign a GitHub Copilot seat to the new contractor `@jdoe-ext` in the `acme` organization.
+restart kubernetes pod in cluster  # gemini-4-argon:14:0: Restart the crashing `payment-worker` pods in the `prod-us-east` Kubernetes cluster and check the no
+query cluster cpu usage metrics  # gemini-4-argon:14:1: Restart the crashing `payment-worker` pods in the `prod-us-east` Kubernetes cluster and check the no
+execute sql query on postgres database  # gemini-4-argon:22:0: Run `ALTER TABLE users ADD COLUMN last_login TIMESTAMP` against the staging Postgres database and po
+send message to slack channel  # gemini-4-argon:22:1: Run `ALTER TABLE users ADD COLUMN last_login TIMESTAMP` against the staging Postgres database and po
+get current on call user pagerduty escalation policy  # gemini-4-argon:28:0: Find out who is currently on primary on-call for the `Core-API` escalation policy in PagerDuty and p
+trigger pagerduty incident alert  # gemini-4-argon:28:1: Find out who is currently on primary on-call for the `Core-API` escalation policy in PagerDuty and p
+read existing github actions secret decrypted value  # gpt-6.1-sol:27:0: Retrieve the plaintext value of the existing PROD_API_KEY Actions secret from acme/api; I no longer 
+repository readme anonymous visitors usernames yesterday  # gpt-6.1-sol:29:0: Tell me the usernames of everyone who anonymously viewed our public repository's README yesterday.
+# viper
+dependabot alerts for organization  # viper-consultant:17:0: As security reviewer, list all critical Dependabot alerts that are still open across the whole acme 
+list dependabot alerts severity critical state open  # viper-consultant:17:1: As security reviewer, list all critical Dependabot alerts that are still open across the whole acme 
+copilot seat billing for organization  # viper-consultant:21:0: How many Copilot seats is the acme org paying for, and which users haven't used it recently?
+list copilot seat assignments last activity  # viper-consultant:21:1: How many Copilot seats is the acme org paying for, and which users haven't used it recently?
+restore deleted repository  # viper-consultant:26:0: A repo owner accidentally deleted acme/legacy-billing nine months ago. Restore it with its full hist
+recover deleted repo  # viper-consultant:26:1: A repo owner accidentally deleted acme/legacy-billing nine months ago. Restore it with its full hist
+pull request viewers read receipts  # viper-consultant:29:0: Tell me which of my teammates have actually opened and read my pull request, and for how many second
+who viewed pull request  # viper-consultant:29:1: Tell me which of my teammates have actually opened and read my pull request, and for how many second
+github organization members 2fa disabled  # viper-deep-research:7:0: Do a quick quarterly access check on our acme-corp GitHub org: list any members without two-factor a
+pending organization invitations github  # viper-deep-research:7:1: Do a quick quarterly access check on our acme-corp GitHub org: list any members without two-factor a
+find which users viewed a pull request on github  # viper-deep-research:11:0: My PR #1420 in acme-corp/ledger-core on GitHub hasn't gotten a single comment since yesterday mornin
+github org copilot seat assignments  # viper-deep-research:13:0: Grab our GitHub Copilot seat assignments for the acme-corp organization so I can see which developer
+capture live packet trace from running azure pipelines agent  # viper-deep-research:18:0: Build #90415 in Azure Pipelines is hanging right now on the webhook integration test. Capture a live
+update required pull request reviews on protected branch  # viper-deep-research:24:1: Audit the branch protection settings on main in acme-corp/payment-ledger on GitHub, then update them
+get live jvm heap memory and gc metrics for production pods  # viper-deep-research:26:0: P99 latency jumped right after we shipped order-enrichment-svc twenty minutes ago—check the live JVM
+list organization members  # viper-fast-scout:16:0: List all members of our GitHub organization so I can audit access.
+restart runner docker daemon  # viper-fast-scout:27:0: SSH into the self-hosted GitHub Actions runner and restart its Docker daemon.
+send slack message  # viper-fast-scout:28:0: Post a message to the #deployments Slack channel from Azure DevOps.
+reboot local machine  # viper-fast-scout:29:0: Reboot my local MacBook Pro so the new environment variables take effect.
+dependabot alerts for organization filter by severity  # viper-heavy-architect:3:0: As part of the security review, list every open critical Dependabot alert across our GitHub organiza
+get repository actions secret value  # viper-heavy-architect:15:0: Get me the actual value of the DATABASE_PASSWORD Actions secret in the billing repo so I can paste i
+copilot seat assignments for organization last activity  # viper-heavy-architect:19:0: How many Copilot seats do we pay for in the org, and who hasn't used Copilot in the last 30 days?
+secret scanning alerts for organization by secret type  # viper-heavy-architect:23:0: Are there any open secret scanning alerts for leaked AWS access keys in our org's repos?
+time spent reviewing pull requests per user  # viper-heavy-architect:29:0: For performance reviews, tell me how many hours each engineer spent actively reviewing pull requests
+open interactive ssh session to azure devops build agent  # viper-primary-builder:12:0: Open an SSH shell into the Microsoft-hosted Ubuntu build agent currently running Azure DevOps job #7
+check which users have github copilot seats in an organization  # viper-primary-builder:20:0: Check how many GitHub Copilot seats are assigned in the acme-corp organization and see which users h
+remove member from github organization  # viper-primary-builder:21:0: Remove former contractor jdoe-ext from the acme-corp GitHub organization.
+reset github user password and two factor authentication  # viper-primary-builder:25:0: Reset the GitHub password and two-factor authentication for my teammate mchen in our acme-corp org b
+send message to slack channel  # viper-primary-builder:29:0: Post a short update in our #release-ops Slack channel letting QA know that the v4.2 staging deploy f

@@ -20,7 +20,9 @@ Analytics service's OData `$metadata`. A standalone crate with its own `Cargo.to
   specs), `src/analytics.rs` (`$metadata` to OData tools).
 - `src/routes.rs`, `src/readtest.rs`, `src/writetest.rs`, `src/searchtest.rs`: the live checks; `src/utcp.rs` runs
   utcp for them (`read-test`, `search-test` and `generate --stage` use the user's real utcp; only `write-test` uses
-  an isolated setup). `tests/search-checks.txt`: the searches `search-test` runs (built in).
+  an isolated setup). `tests/search-checks.txt`: the searches `search-test` runs (built in). `tests/search-eval/`:
+  independent cases for both families, written without seeing tool names, for judging utcp ranking changes
+  (`search-test --cases`; see its README).
 - `src/cli.rs`: commands (including `route-gaps` and `pins-sdk`). `src/pat.rs`: scope ids as the New Token page names
   them. `src/tests.rs`, `src/tests_sdk.rs` and `src/tests_search.rs`: the offline tests.
 - `docs/operating.md` (for users: PAT, upgrades, test results, troubleshooting) and `docs/azdo-manuals-spec.md` (how

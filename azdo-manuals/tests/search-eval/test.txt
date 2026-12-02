@@ -1,0 +1,110 @@
+# E test set, 2026-12-01: queries by isolated writers (held-out models), labels = union of gpt-6-luna and gemini-4-hydrogen (catalog-only)
+list pull requests where I am reviewer azure devops -> azdo_git.get_pull_requests | azdo_git.get_pull_requests_by_project  # claude-opus-5.5:0:0
+get latest build for pipeline -> azdo_pipelines.get_latest_build  # claude-opus-5.5:1:0
+get the logs of a failed build -> azdo_pipelines.get_build_log | azdo_pipelines.get_build_logs | azdo_pipelines.get_log | azdo_pipelines.list_logs  # claude-opus-5.5:1:1
+vote approve pull request reviewer -> azdo_git.create_pull_request_reviewer | azdo_git.update_pull_request_reviewer  # claude-opus-5.5:2:0
+add comment thread to pull request -> azdo_git.create_thread  # claude-opus-5.5:2:1
+create work item bug -> azdo_work.create_work_item  # claude-opus-5.5:3:0
+get current iteration sprint for team -> azdo_work.get_team_iterations  # claude-opus-5.5:3:1
+get current sprint iteration team -> azdo_work.get_team_iterations  # claude-opus-5.5:4:0
+query work items by WIQL -> azdo_work.query_by_wiql  # claude-opus-5.5:4:1
+create release from release definition -> azdo_pipelines.create_release  # claude-opus-5.5:5:0
+deploy release to environment stage -> azdo_pipelines.update_release_environment  # claude-opus-5.5:5:1
+get test runs for build -> azdo_test.get_test_runs | azdo_test.query_test_runs | azdo_test.test_get_test_runs | azdo_test.test_query_test_runs  # claude-opus-5.5:6:0
+test results summary for build -> azdo_test.get_test_pipeline_metrics | azdo_test.query_test_results_report_for_build | azdo_test.test_query_test_results_report_for_build  # claude-opus-5.5:6:1
+code search across repositories -> azdo_wiki_search.fetch_code_search_results | azdo_wiki_search.fetch_scroll_code_search_results  # claude-opus-5.5:7:0
+get wiki page content -> azdo_wiki_search.get_page | azdo_wiki_search.get_page_by_id  # claude-opus-5.5:8:0
+create or update wiki page -> azdo_wiki_search.create_or_update_page | azdo_wiki_search.update_page_by_id  # claude-opus-5.5:8:1
+list package versions in artifacts feed -> azdo_artifacts.get_package_versions  # claude-opus-5.5:9:0
+list team members -> azdo_core.get_team_members_with_extended_properties  # claude-opus-5.5:10:0
+get service endpoint connection details -> azdo_admin.get_service_endpoint_details | azdo_admin.get_service_endpoints_by_names  # claude-opus-5.5:11:0
+service connection permissions security -> azdo_admin.get_role_assignments | azdo_admin.query_access_control_lists | azdo_pipelines.get_pipeline_permissions_for_resource  # claude-opus-5.5:11:1
+list running queued builds by branch -> azdo_pipelines.get_builds  # claude-opus-5.5:12:0
+cancel build -> azdo_pipelines.update_build  # claude-opus-5.5:12:1
+analytics sprint velocity burndown -> azdo_analytics.query_work_item_snapshot | azdo_analytics.query_work_items | azdo_work.get_iteration_chart_image | azdo_work.get_iterations_chart_image  # claude-opus-5.5:13:0
+list repository issues filter by label -> github_issues_pulls.list_issues_for_repo  # claude-opus-5.5:14:0
+list workflow runs for branch -> github_actions.list_workflow_runs | github_actions.list_workflow_runs_for_repo  # claude-opus-5.5:15:0
+re-run failed jobs workflow run -> github_actions.re_run_workflow_failed_jobs  # claude-opus-5.5:15:1
+list secret scanning alerts repository -> github_security.list_secret_scanning_alerts_for_repo  # claude-opus-5.5:17:0
+update secret scanning alert state resolution -> github_security.update_secret_scanning_alert  # claude-opus-5.5:17:1
+code scanning alerts for pull request ref -> github_security.list_code_scanning_alerts_for_repo  # claude-opus-5.5:18:0
+generate release notes content -> github_repos.generate_release_notes  # claude-opus-5.5:19:0
+create a release -> github_repos.create_release  # claude-opus-5.5:19:1
+compare two commits tags -> github_repos.compare_commits  # claude-opus-5.5:20:0
+get file contents from repository at ref -> github_repos.get_content | github_repos.get_raw_content  # claude-opus-5.5:21:0
+mark notifications as read -> github_users.mark_notifications_as_read  # claude-opus-5.5:24:0
+search pull requests by author open -> azdo_git.get_pull_requests_by_project | github_search.search_issues_and_pull_requests  # claude-opus-5.5:26:0
+list pull requests created by me -> azdo_git.get_pull_requests_by_project | github_search.search_issues_and_pull_requests  # claude-opus-5.5:26:1
+get commit history for file path -> azdo_git.get_commits | azdo_git.get_commits_batch | github_repos.list_commits  # claude-opus-5.5:27:0
+list check runs or workflow runs for pull request -> github_actions.list_check_runs_for_ref | github_actions.list_workflow_runs_for_repo  # gemini-4-argon:0:0
+get the logs of a failed job in github actions -> github_actions.download_job_logs_for_workflow_run  # gemini-4-argon:0:1
+azure devops create pull request comment thread -> azdo_git.create_thread  # gemini-4-argon:1:0
+vote approve pull request reviewer -> azdo_git.create_pull_request_reviewer | azdo_git.update_pull_request_reviewer  # gemini-4-argon:1:1
+list dependabot alerts for repository -> github_security.list_dependabot_alerts_for_repo  # gemini-4-argon:2:0
+github secret scanning alerts open -> github_security.list_secret_scanning_alerts_for_repo  # gemini-4-argon:2:1
+get current team iteration -> azdo_work.get_team_iterations  # gemini-4-argon:3:0
+run work item query wiql -> azdo_work.query_by_wiql  # gemini-4-argon:3:1
+get work items batch by ids -> azdo_work.get_work_items | azdo_work.get_work_items_batch  # gemini-4-argon:3:2
+create github release with generated release notes -> github_repos.create_release  # gemini-4-argon:4:0
+get test results for a test run -> azdo_test.get_test_results | azdo_test.test_get_test_results  # gemini-4-argon:5:0
+update test case result outcome in run -> azdo_test.test_update_test_results | azdo_test.update_test_results  # gemini-4-argon:5:1
+azure devops list service connections endpoints -> azdo_admin.get_service_endpoints  # gemini-4-argon:7:0
+list commits on a branch -> azdo_git.get_commits | azdo_git.get_commits_batch | github_repos.list_commits  # gemini-4-argon:8:0
+create work item bug with parent relation -> azdo_work.create_work_item  # gemini-4-argon:9:0
+list github code scanning alerts for branch -> github_security.list_code_scanning_alerts_for_repo  # gemini-4-argon:10:0
+cancel azure devops build -> azdo_pipelines.update_build  # gemini-4-argon:11:0
+run pipeline on branch ref -> azdo_pipelines.queue_build | azdo_pipelines.run_pipeline  # gemini-4-argon:11:1
+get wiki page content by path -> azdo_wiki_search.get_page  # gemini-4-argon:12:0
+compare two commits or tags in github repository -> github_repos.compare_commits  # gemini-4-argon:13:0
+list package versions in azure artifacts feed -> azdo_artifacts.get_package_versions  # gemini-4-argon:15:0
+update nuget package version unlist -> azdo_artifacts.nuget_update_package_version  # gemini-4-argon:15:1
+rerun failed jobs in github actions workflow run -> github_actions.re_run_workflow_failed_jobs  # gemini-4-argon:16:0
+get saved work item query by path -> azdo_work.get_query  # gemini-4-argon:17:0
+execute work item query by id -> azdo_work.query_by_id  # gemini-4-argon:17:1
+create pull request -> azdo_git.create_pull_request | github_issues_pulls.create_pull_request  # gemini-4-argon:18:0
+list outside collaborators for github repository -> github_repos.list_collaborators  # gemini-4-argon:19:0
+list pending release approvals -> azdo_pipelines.get_approvals | azdo_pipelines.query_approvals  # gemini-4-argon:20:0
+approve release deployment approval -> azdo_pipelines.update_approvals | azdo_pipelines.update_release_approval | azdo_pipelines.update_release_approvals  # gemini-4-argon:20:1
+github search code in organization -> github_search.search_code  # gemini-4-argon:21:0
+list unread github notifications for repository -> github_users.list_repo_notifications_for_authenticated_user  # gemini-4-argon:23:0
+mark notification thread as read -> github_users.mark_thread_as_read  # gemini-4-argon:23:1
+find what branch policy configurations are set on a repository -> azdo_git.get_policy_configurations  # gemini-4-argon:24:0
+add labels to github issue -> github_issues_pulls.add_issue_labels  # gemini-4-argon:25:0
+assign user to github issue -> github_issues_pulls.add_issue_assignees  # gemini-4-argon:25:1
+create comment on github issue -> github_issues_pulls.create_issue_comment  # gemini-4-argon:25:2
+list team members in azure devops project -> azdo_core.get_team_members_with_extended_properties  # gemini-4-argon:26:0
+get team member capacity for iteration -> azdo_work.get_capacities_with_identity_ref_and_totals | azdo_work.get_capacity_with_identity_ref  # gemini-4-argon:26:1
+get file contents from repository branch -> azdo_git.get_item | azdo_pipelines.get_file_contents | github_repos.get_content | github_repos.get_raw_content  # gemini-4-argon:27:0
+list review comments on github pull request -> github_issues_pulls.list_pull_request_review_comments  # gemini-4-argon:29:0
+azure devops list active pull requests in repository -> azdo_git.get_pull_requests  # gpt-6.1-sol:0:0
+github pull request changed files patches -> github_issues_pulls.list_pull_request_files  # gpt-6.1-sol:1:0
+build timeline failed tasks -> azdo_pipelines.get_build_timeline  # gpt-6.1-sol:2:0
+get the text of a build task log -> azdo_pipelines.distributed_task_get_log | azdo_pipelines.get_build_log | azdo_pipelines.get_log  # gpt-6.1-sol:2:1
+list jobs in a workflow run -> github_actions.list_jobs_for_workflow_run  # gpt-6.1-sol:3:0
+download github actions job logs -> github_actions.download_job_logs_for_workflow_run  # gpt-6.1-sol:3:1
+WIQL query active bugs assigned to me -> azdo_work.query_by_wiql  # gpt-6.1-sol:4:0
+get work items by IDs with selected fields -> azdo_work.get_work_items | azdo_work.get_work_items_batch  # gpt-6.1-sol:4:1
+github list open issues by label -> github_issues_pulls.list_issues_for_repo | github_search.search_issues_and_pull_requests  # gpt-6.1-sol:5:0
+team sprint member capacity days off -> azdo_work.get_capacities_with_identity_ref_and_totals  # gpt-6.1-sol:6:0
+github code scanning alerts open critical severity -> github_security.list_code_scanning_alerts_for_repo  # gpt-6.1-sol:7:0
+test run results filter failed outcome -> azdo_test.get_test_results | azdo_test.test_get_test_results  # gpt-6.1-sol:8:0
+secret scanning alert locations -> github_security.list_secret_scanning_locations_for_alert  # gpt-6.1-sol:9:0
+azure artifacts list package versions in feed -> azdo_artifacts.get_package_versions  # gpt-6.1-sol:10:0
+list github release assets -> github_repos.list_release_assets  # gpt-6.1-sol:11:0
+azure devops organization audit log date range -> azdo_admin.get_audit_log | azdo_admin.query_log  # gpt-6.1-sol:12:0
+github user effective repository permission -> github_repos.get_collaborator_permission_level  # gpt-6.1-sol:13:0
+get wiki page content by path -> azdo_wiki_search.get_page  # gpt-6.1-sol:14:0
+list my unread github notifications -> github_users.list_notifications_for_authenticated_user  # gpt-6.1-sol:15:0
+run azure devops pipeline with branch ref -> azdo_pipelines.queue_build | azdo_pipelines.run_pipeline  # gpt-6.1-sol:16:0
+github trigger workflow with ref and inputs -> github_actions.create_workflow_dispatch  # gpt-6.1-sol:17:0
+create bug work item with parent relation -> azdo_work.create_work_item  # gpt-6.1-sol:18:0
+github create issue with labels -> github_issues_pulls.create_issue  # gpt-6.1-sol:19:0
+azure devops set my pull request reviewer approval vote -> azdo_git.create_pull_request_reviewer | azdo_git.update_pull_request_reviewer  # gpt-6.1-sol:20:0
+submit pull request review requesting changes -> github_issues_pulls.create_pull_request_review  # gpt-6.1-sol:21:0
+cancel running azure devops build -> azdo_pipelines.update_build  # gpt-6.1-sol:22:0
+dismiss dependabot alert with reason and comment -> github_security.update_dependabot_alert  # gpt-6.1-sol:23:0
+create azure devops wiki page with content -> azdo_wiki_search.create_or_update_page  # gpt-6.1-sol:24:0
+github delete branch git ref -> github_repos.delete_git_ref  # gpt-6.1-sol:25:0
+search code across repositories -> azdo_wiki_search.fetch_code_search_results | azdo_wiki_search.fetch_scroll_code_search_results | github_search.search_code  # gpt-6.1-sol:26:0
+azure devops find inherited process by name -> azdo_core.get_processes | azdo_work.get_list_of_processes  # gpt-6.1-sol:28:0
+list work item type states in process -> azdo_work.get_state_definitions | azdo_work.process_definitions_get_state_definitions  # gpt-6.1-sol:28:1

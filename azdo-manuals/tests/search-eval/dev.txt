@@ -1,0 +1,148 @@
+# E dev set, 2026-12-01: queries by isolated writers (dev models), labels = union of gpt-6-luna and gemini-4-hydrogen (catalog-only)
+list pull requests in a repository -> azdo_git.get_pull_requests | azdo_git.get_pull_requests_by_project  # claude-sonnet-5.5:0:0
+get the logs of a failed build -> azdo_pipelines.get_build_log | azdo_pipelines.get_build_logs | azdo_pipelines.get_log | azdo_pipelines.list_logs  # claude-sonnet-5.5:1:0
+list builds for a pipeline definition -> azdo_pipelines.get_builds | azdo_pipelines.list_runs  # claude-sonnet-5.5:1:1
+cancel a running build -> azdo_pipelines.update_build  # claude-sonnet-5.5:2:0
+list Dependabot alerts for a repository -> github_security.list_dependabot_alerts_for_repo  # claude-sonnet-5.5:3:0
+github secret scanning alerts list open -> github_security.list_secret_scanning_alerts_for_repo  # claude-sonnet-5.5:4:0
+create work item -> azdo_work.create_work_item  # claude-sonnet-5.5:5:0
+azure devops work item create bug assigned to -> azdo_work.create_work_item  # claude-sonnet-5.5:5:1
+run a saved work item query -> azdo_work.query_by_id  # claude-sonnet-5.5:6:0
+get query by path or id -> azdo_work.get_query  # claude-sonnet-5.5:6:1
+create workflow dispatch event -> github_actions.create_workflow_dispatch  # claude-sonnet-5.5:7:0
+trigger github actions workflow -> github_actions.create_workflow_dispatch  # claude-sonnet-5.5:7:1
+list workflow runs for a repository -> github_actions.list_workflow_runs_for_repo  # claude-sonnet-5.5:8:0
+download workflow job logs -> github_actions.download_job_logs_for_workflow_run  # claude-sonnet-5.5:8:1
+vote on pull request reviewer -> azdo_git.create_pull_request_reviewer | azdo_git.update_pull_request_reviewer  # claude-sonnet-5.5:9:0
+add comment thread to pull request -> azdo_git.create_thread  # claude-sonnet-5.5:9:1
+list requested reviewers for a pull request -> github_issues_pulls.list_pull_request_requested_reviewers  # claude-sonnet-5.5:10:0
+search code -> azdo_wiki_search.fetch_code_search_results | azdo_wiki_search.fetch_scroll_code_search_results | github_search.search_code  # claude-sonnet-5.5:11:0
+code search across repositories -> azdo_wiki_search.fetch_code_search_results | azdo_wiki_search.fetch_scroll_code_search_results | github_search.search_code  # claude-sonnet-5.5:11:1
+list team members -> azdo_core.get_team_members_with_extended_properties  # claude-sonnet-5.5:12:0
+get teams in project -> azdo_core.get_teams  # claude-sonnet-5.5:12:1
+get test results for a test run -> azdo_test.get_test_results | azdo_test.test_get_test_results  # claude-sonnet-5.5:13:0
+list test runs by build -> azdo_test.get_test_runs | azdo_test.query_test_runs | azdo_test.test_get_test_runs | azdo_test.test_query_test_runs  # claude-sonnet-5.5:13:1
+create a release -> github_repos.create_release  # claude-sonnet-5.5:14:0
+generate release notes -> github_repos.generate_release_notes  # claude-sonnet-5.5:14:1
+list code scanning alerts for a repository -> github_security.list_code_scanning_alerts_for_repo  # claude-sonnet-5.5:15:0
+get team iteration capacity -> azdo_work.get_capacities_with_identity_ref_and_totals  # claude-sonnet-5.5:16:0
+list team iterations current sprint -> azdo_work.get_team_iterations  # claude-sonnet-5.5:16:1
+delete a git reference branch -> github_repos.delete_git_ref  # claude-sonnet-5.5:17:0
+list service endpoints -> azdo_admin.get_service_endpoints  # claude-sonnet-5.5:18:0
+service connections in project -> azdo_admin.get_service_endpoints  # claude-sonnet-5.5:18:1
+get package versions in feed -> azdo_artifacts.get_package_versions  # claude-sonnet-5.5:19:0
+artifacts feed packages list -> azdo_artifacts.get_packages  # claude-sonnet-5.5:19:1
+mark notifications as read -> github_users.mark_notifications_as_read  # claude-sonnet-5.5:20:0
+compare two commits or tags -> azdo_git.get_commits | github_repos.compare_commits  # claude-sonnet-5.5:22:0
+list commits between refs -> azdo_git.get_commits | azdo_git.get_commits_batch | github_repos.compare_commits  # claude-sonnet-5.5:22:1
+create release -> azdo_pipelines.create_release  # claude-sonnet-5.5:23:0
+start release deployment environment -> azdo_pipelines.update_release_environment  # claude-sonnet-5.5:23:1
+create or update wiki page -> azdo_wiki_search.create_or_update_page  # claude-sonnet-5.5:24:0
+get wiki page content -> azdo_wiki_search.get_page  # claude-sonnet-5.5:24:1
+create an issue -> github_issues_pulls.create_issue  # claude-sonnet-5.5:25:0
+add labels to an issue -> github_issues_pulls.add_issue_labels  # claude-sonnet-5.5:25:1
+get policy configurations for repository branch -> azdo_git.get_policy_configurations  # claude-sonnet-5.5:26:0
+list branch policy -> azdo_git.get_policy_configurations  # claude-sonnet-5.5:26:1
+list github workflow runs for pull request -> github_actions.list_workflow_runs_for_repo  # gemini-4-hydrogen:0:0
+get logs of a failed github actions workflow run -> github_actions.download_workflow_run_logs  # gemini-4-hydrogen:0:1
+azure devops list pull requests by reviewer -> azdo_git.get_pull_requests_by_project  # gemini-4-hydrogen:1:0
+add comment to github issue -> github_issues_pulls.create_issue_comment  # gemini-4-hydrogen:2:0
+approve azure devops pull request -> azdo_git.create_pull_request_reviewer | azdo_git.update_pull_request_reviewer  # gemini-4-hydrogen:3:0
+complete pull request -> azdo_git.update_pull_request  # gemini-4-hydrogen:3:1
+get github release by tag -> github_repos.get_release_by_tag  # gemini-4-hydrogen:4:0
+compare two tags or commits in github -> github_repos.compare_commits  # gemini-4-hydrogen:4:1
+list azure devops pipelines -> azdo_pipelines.get_definitions | azdo_pipelines.list_pipelines  # gemini-4-hydrogen:5:0
+run azure devops pipeline -> azdo_pipelines.queue_build | azdo_pipelines.run_pipeline  # gemini-4-hydrogen:5:1
+get pending pipeline approvals -> azdo_pipelines.get_approvals | azdo_pipelines.query_approvals  # gemini-4-hydrogen:5:2
+list test runs azure devops -> azdo_test.get_test_runs | azdo_test.query_test_runs | azdo_test.test_get_test_runs | azdo_test.test_query_test_runs  # gemini-4-hydrogen:6:0
+get failed test results for test run -> azdo_test.get_test_results | azdo_test.test_get_test_results  # gemini-4-hydrogen:6:1
+get test result attachments -> azdo_test.get_test_result_attachments | azdo_test.get_test_result_logs_async | azdo_test.test_get_test_result_attachments  # gemini-4-hydrogen:6:2
+run wiql query work items azure devops -> azdo_work.query_by_wiql  # gemini-4-hydrogen:8:0
+update github code scanning alert -> github_security.update_code_scanning_alert  # gemini-4-hydrogen:9:0
+add member to azure devops team -> azdo_core.add_member | azdo_core.add_membership  # gemini-4-hydrogen:10:0
+search code across repositories -> azdo_wiki_search.fetch_code_search_results | azdo_wiki_search.fetch_scroll_code_search_results | github_search.search_code  # gemini-4-hydrogen:12:0
+get azure devops wiki page content -> azdo_wiki_search.get_page | azdo_wiki_search.get_page_by_id  # gemini-4-hydrogen:13:0
+rerun failed jobs in github actions workflow run -> github_actions.re_run_workflow_failed_jobs  # gemini-4-hydrogen:14:0
+create azure devops work item -> azdo_work.create_work_item  # gemini-4-hydrogen:15:0
+link work item to test case -> azdo_test.add_work_item_to_test_links | azdo_test.test_add_work_item_to_test_links | azdo_work.update_work_item  # gemini-4-hydrogen:15:1
+list github notifications -> github_users.list_notifications_for_authenticated_user  # gemini-4-hydrogen:16:0
+list azure devops service endpoints -> azdo_admin.get_service_endpoints  # gemini-4-hydrogen:17:0
+list secret scanning alerts for repository -> github_security.list_secret_scanning_alerts_for_repo  # gemini-4-hydrogen:18:0
+list locations for secret scanning alert -> github_security.list_secret_scanning_locations_for_alert  # gemini-4-hydrogen:18:1
+list packages in azure devops artifact feed -> azdo_artifacts.get_packages  # gemini-4-hydrogen:19:0
+cancel azure devops build -> azdo_pipelines.update_build  # gemini-4-hydrogen:21:0
+list team iterations azure devops -> azdo_work.get_team_iterations  # gemini-4-hydrogen:23:0
+get team capacity for iteration -> azdo_work.get_capacities_with_identity_ref_and_totals  # gemini-4-hydrogen:23:1
+list pull requests by author -> azdo_git.get_pull_requests | azdo_git.get_pull_requests_by_project | github_search.search_issues_and_pull_requests  # gemini-4-hydrogen:24:0
+create pull request comment -> azdo_git.create_thread | github_issues_pulls.create_issue_comment  # gemini-4-hydrogen:24:1
+get file contents from github repository -> github_repos.get_content | github_repos.get_raw_content  # gemini-4-hydrogen:25:0
+list azure devops git policy configurations -> azdo_git.get_policy_configurations | azdo_git.policy_get_policy_configurations  # gemini-4-hydrogen:26:0
+get github secret scanning alert -> github_security.get_secret_scanning_alert  # gemini-4-hydrogen:27:0
+get logs of an azure devops build -> azdo_pipelines.get_build_logs  # gemini-4-neon:0:0
+list pull requests -> github_issues_pulls.list_pull_requests  # gemini-4-neon:1:0
+azure devops pull request vote approve -> azdo_git.create_pull_request_reviewer | azdo_git.update_pull_request_reviewer  # gemini-4-neon:2:0
+create pull request comment thread -> azdo_git.create_thread  # gemini-4-neon:2:1
+github trigger workflow dispatch event -> github_actions.create_workflow_dispatch  # gemini-4-neon:3:0
+azure devops run WIQL query work items -> azdo_work.query_by_wiql  # gemini-4-neon:4:0
+create a work item in azure devops -> azdo_work.create_work_item  # gemini-4-neon:6:0
+list workflow runs for repository -> github_actions.list_workflow_runs_for_repo  # gemini-4-neon:7:0
+download logs for a failed github actions job -> github_actions.download_job_logs_for_workflow_run  # gemini-4-neon:7:1
+azure devops get test plan -> azdo_test.get_test_plan_by_id  # gemini-4-neon:8:0
+list test suites in a test plan -> azdo_test.get_test_suites_for_plan  # gemini-4-neon:8:1
+get test run results -> azdo_test.get_test_results | azdo_test.test_get_test_results  # gemini-4-neon:8:2
+create a github release for a tag -> github_repos.create_release  # gemini-4-neon:9:0
+search azure devops wiki pages -> azdo_wiki_search.fetch_wiki_search_results  # gemini-4-neon:10:0
+github secret scanning alerts for repository -> github_security.list_secret_scanning_alerts_for_repo  # gemini-4-neon:11:0
+search code across repositories -> azdo_wiki_search.fetch_code_search_results | azdo_wiki_search.fetch_scroll_code_search_results | github_search.search_code  # gemini-4-neon:12:0
+azure devops cancel pipeline run -> azdo_pipelines.update_build  # gemini-4-neon:13:0
+get current team sprint iteration in azure devops -> azdo_work.get_team_iterations  # gemini-4-neon:15:0
+list work items in a sprint iteration -> azdo_work.get_iteration_work_items  # gemini-4-neon:15:1
+add labels to github issue -> github_issues_pulls.add_issue_labels  # gemini-4-neon:16:0
+comment on an issue -> github_issues_pulls.create_issue_comment  # gemini-4-neon:16:1
+azure devops list service connections -> azdo_admin.get_service_endpoints  # gemini-4-neon:17:0
+list unread notifications -> github_users.list_notifications_for_authenticated_user  # gemini-4-neon:18:0
+azure devops artifact feed list packages -> azdo_artifacts.get_packages  # gemini-4-neon:19:0
+github code scanning alerts for repo -> github_security.list_code_scanning_alerts_for_repo  # gemini-4-neon:20:0
+approve pending release deployment in azure devops -> azdo_pipelines.update_release_approval | azdo_pipelines.update_release_approvals  # gemini-4-neon:21:0
+github delete git reference branch -> github_repos.delete_git_ref  # gemini-4-neon:22:0
+azure devops list security groups for project -> azdo_core.ims_list_groups | azdo_core.list_groups  # gemini-4-neon:23:0
+list members of a security group -> azdo_admin.get_group_members | azdo_core.list_memberships | azdo_core.read_members  # gemini-4-neon:23:1
+create git branch from main -> azdo_git.update_refs | github_repos.create_git_ref  # gemini-4-neon:24:0
+update file contents in repository -> azdo_git.create_push | github_repos.create_or_update_file_contents  # gemini-4-neon:24:1
+create pull request -> azdo_git.create_pull_request | github_issues_pulls.create_pull_request  # gemini-4-neon:24:2
+github get file content from repository -> github_repos.get_content | github_repos.get_raw_content  # gemini-4-neon:25:0
+list teams with access to repository -> github_repos.list_teams  # gemini-4-neon:25:1
+list commits on a branch -> github_repos.list_commits  # gemini-4-neon:25:2
+azure devops analytics odata work item metrics -> azdo_analytics.query_work_items  # gemini-4-neon:26:0
+get team kanban board columns -> azdo_work.get_board_columns  # gemini-4-neon:26:1
+list open pull requests in Azure DevOps project -> azdo_git.get_pull_requests_by_project  # gpt-6-luna:0:0
+search open issues for memory leak in acme/web -> github_search.search_issues_and_pull_requests  # gpt-6-luna:1:0
+update Azure DevOps work item assignee -> azdo_work.update_work_item | azdo_work.update_work_item_field  # gpt-6-luna:2:0
+create issue in GitHub repository with labels -> github_issues_pulls.create_issue  # gpt-6-luna:3:0
+find failed GitHub Actions runs for a repository -> github_actions.list_workflow_runs_for_repo  # gpt-6-luna:5:0
+view logs for a GitHub Actions run -> github_actions.download_workflow_run_attempt_logs | github_actions.download_workflow_run_logs  # gpt-6-luna:5:1
+trigger Azure DevOps pipeline for a branch -> azdo_pipelines.queue_build | azdo_pipelines.run_pipeline  # gpt-6-luna:6:0
+get GitHub pull request details -> github_issues_pulls.get_pull_request  # gpt-6-luna:7:0
+get pull request review comments -> github_issues_pulls.list_pull_request_review_comments  # gpt-6-luna:7:1
+find current sprint for Azure DevOps team -> azdo_work.get_team_iterations  # gpt-6-luna:8:0
+list open code scanning and secret scanning alerts for a GitHub repository -> github_security.list_code_scanning_alerts_for_repo | github_security.list_secret_scanning_alerts_for_repo  # gpt-6-luna:9:0
+list test cases in an Azure DevOps test plan -> azdo_test.get_test_case_list | azdo_test.get_test_cases  # gpt-6-luna:10:0
+delete a GitHub repository branch -> github_repos.delete_git_ref  # gpt-6-luna:11:0
+search Azure Artifacts feed packages and versions -> azdo_artifacts.get_package_versions | azdo_artifacts.get_packages | azdo_wiki_search.fetch_package_search_results  # gpt-6-luna:12:0
+create GitHub release from a tag with release notes -> github_repos.create_release  # gpt-6-luna:13:0
+find recent failed Azure DevOps builds -> azdo_pipelines.get_builds  # gpt-6-luna:14:0
+get logs for an Azure DevOps build -> azdo_pipelines.get_build_log | azdo_pipelines.get_build_logs  # gpt-6-luna:14:1
+search GitHub repository code for authenticateLegacy -> github_search.search_code  # gpt-6-luna:15:0
+find pending Azure DevOps release deployment approvals -> azdo_pipelines.get_approvals | azdo_pipelines.query_approvals  # gpt-6-luna:16:0
+approve a pending release deployment -> azdo_pipelines.update_release_approval | azdo_pipelines.update_release_approvals  # gpt-6-luna:16:1
+dismiss GitHub Dependabot alert with a reason -> github_security.update_dependabot_alert  # gpt-6-luna:17:0
+list Azure DevOps project user permissions -> azdo_admin.query_access_control_lists  # gpt-6-luna:18:0
+get Azure DevOps wiki page content -> azdo_wiki_search.get_page  # gpt-6-luna:20:0
+show test results and failed test names for the latest run -> azdo_analytics.query_test_results | azdo_test.get_test_result_details_for_build | azdo_test.get_test_results | azdo_test.get_test_results_by_build | azdo_test.get_test_results_by_pipeline | azdo_test.get_test_results_by_pipeline_mrx | azdo_test.test_get_test_result_details_for_build | azdo_test.test_get_test_results | azdo_test.test_get_test_results_by_build  # gpt-6-luna:22:0
+list unread GitHub notifications for a repository -> github_users.list_repo_notifications_for_authenticated_user  # gpt-6-luna:23:0
+find ticket 731 and its current status -> azdo_work.get_work_item | github_issues_pulls.get_issue  # gpt-6-luna:24:0
+add a comment to a ticket -> azdo_work.add_comment | azdo_work.add_work_item_comment | github_issues_pulls.create_issue_comment  # gpt-6-luna:24:1
+update Azure DevOps service connection credentials -> azdo_admin.update_service_endpoint  # gpt-6-luna:25:0
+list GitHub commits on a branch since a date -> github_repos.list_commits  # gpt-6-luna:26:0
+update Azure DevOps work item iteration path -> azdo_work.update_work_item  # gpt-6-luna:27:0
+cancel a running GitHub Actions workflow run -> github_actions.cancel_workflow_run  # gpt-6-luna:28:0
