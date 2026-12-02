@@ -1,6 +1,6 @@
 # `utcp-rs`: Direct UTCP Rust Workspace Specification (Zero-MCP, Dual-Mode CLI + Daemon, Linux & Windows)
 
-- **Status:** v1.17 (Implemented: Dual-Mode CLI + Daemon, `import-mcp`, `tmpfs` Media Spool, Auto-Compact & `--fields`,
+- **Status:** v1.18 (Implemented: Dual-Mode CLI + Daemon, `import-mcp`, `tmpfs` Media Spool, Auto-Compact & `--fields`,
   manual lifecycle (deregister / re-register / purge), env var allow-list, per-manual skill hints, 6-tab TUI with Try
   popup and MCP import, concurrent stdio MCP routing, stdio MCP process-tree cleanup, clear rate-limit errors,
   `utcp log recent`, stdio MCP server management, interruptible direct mode, `utcp-admin` skill and operating guide,
@@ -10,7 +10,8 @@
   sending (inside bodies too), `list` of manuals, grouped skill description, `search --staged`, per-tool `diff`,
   optional URL segments, `--where` comparisons of numbers and dates, keys with dots in `--fields` and `--where`,
   whole-word search with word forms learned from each manual, MCP tool annotations, `rollback --forget` and
-  `promote --no-keep`)
+  `promote --no-keep`, required arguments in search rows, answer outlines and `--fields` notes, several queries per
+  search, rare-word weighting and argument names in search, notes on query words no tool has, `utcp log stats`)
 - **Repository:** `agent-misc` (`/utcp-rs`)
 - **License:** MIT. `utcp-core` is derived from `rs-utcp` 0.3.2 (`MIT OR Apache-2.0`; its Apache-2.0 text is kept as
   `crates/utcp-core/LICENSE-UPSTREAM-RS-UTCP`, see `NOTICE`).
