@@ -652,12 +652,39 @@ words all their hints share written once and the members by name; `utcp list` sh
 longest labels are shortened to fit: a manual loses its hint, a group its member names, then its shared words.
 Agents still see every hint with `utcp list`.
 
-The `utcp-tools` body (about 4 KB, 1,000 tokens) stays in an agent's context once loaded, so it covers the usual
+The `utcp-tools` body (about 3 KB, 750 tokens) stays in an agent's context once loaded, so it covers the usual
 call and points to `utcp <command> --help` for every option.
 
 Each skills folder records which registry wrote it (`utcp-tools/.utcp-registry`). Only that registry's changes
 rewrite it, so registering in a separate setup (section 1) leaves your skills alone. `sync-ides` always writes and
 takes the folder over.
+
+### Optional: a Short Block in Your Own Agent Instructions
+
+By default agents see only the skills' short descriptions, and load the `utcp-tools` body when a task needs it. That
+keeps every conversation small, but loading the skill is one more model request, and each request takes seconds. If
+you would rather spend a little context in every conversation to save that request, copy this block into your own
+agent instructions (`AGENTS.md`, or your client's instructions file), naming your own services (see `utcp list`):
+
+```markdown
+# Tools through utcp
+
+<your services, e.g. Azure DevOps, GitHub> tools are called with the `utcp` CLI, not MCP.
+`utcp search "<what you need>" ["<what else>" ...]` lists matching tools with the arguments a call needs;
+`utcp call <manual.tool> '<json args>'` calls one (`--fields a,b.c` keeps only those answer fields;
+`utcp schema <manual.tool>` shows all inputs and answer fields). The utcp-tools skill has the rest (paging, filters,
+files, errors): read it only when you need those.
+```
+
+It costs about 130 tokens in every conversation, whether it uses utcp or not, and you keep it up to date yourself
+(the skill's description follows your manuals; this block does not). utcp never writes it for you.
+
+Measured on 2026-12-02 in Copilot CLI (three runs per model and task, every answer checked): Claude Sonnet then
+skipped loading the skill, one model request less per task (a three-question Azure DevOps task 6 to 4 requests,
+9.4 to 7.8 s, 6.43 to 4.52 credits; a GitHub task 4 to 3 requests, 3.70 to 3.10 credits). GPT-6 Luna and Gemini 4
+Neon still loaded the skill whenever it was installed, so for them the block changed little. Putting the whole skill
+body in the instructions instead (and removing the skill) saved a request for every model, at about 800 tokens in
+every conversation.
 
 ## 9. Working on `utcp-rs` Itself
 
