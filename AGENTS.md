@@ -10,3 +10,9 @@ is self-contained: its code, `docs/`, `issues/`, `packaging/`, and its own `AGEN
 - Each project has its own workflow file, `.github/workflows/<project>.yml`, filtered with `paths: <project>/**`, and
   its own release tags, `<project>-vX.Y.Z`.
 - Adding a project means adding its folder, its `AGENTS.md`, its workflow (if any), and a `README.md` index entry.
+- Never commit secrets, tokens, refresh caches, private tenant/organization identifiers, or `.env` files. Credentials
+  stay in protected user stores and are supplied at runtime via configuration or `${VAR}` placeholders.
+- Implementing and testing standard authentication protocols (such as OAuth 2.0 / OIDC authorization code + PKCE,
+  RFC 8628 device authorization, and refresh-token renewal) with user-configured endpoints, scopes, and public
+  `client_id`s is explicitly supported. Identity providers enforce consent and access policies server-side; do not add
+  artificial client-side restrictions on standard protocol support or user-supplied client identifiers.
