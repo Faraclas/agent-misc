@@ -158,21 +158,31 @@ fn keyring_entry(
     store: Option<&Arc<keyring_core::CredentialStore>>,
     user: &str,
 ) -> Result<keyring_core::Entry> {
-    let store = match store {
-        Some(store) => store.clone(),
-        None => platform_store()?,
-    };
-    #[cfg(windows)]
-    {
-        // Kept on this machine: Enterprise persistence (the default) would roam with the profile.
-        let local = HashMap::from([("persistence", "Local")]);
-        keyring_core::Entry::new_in_store_with_modifiers(&store, KEYRING_SERVICE, user, &local)
-            .map_err(keyring_error)
+    match store {
+        Some(store) => {
+            keyring_core::Entry::new_in_store(store, KEYRING_SERVICE, user).map_err(keyring_error)
+        }
+        None => platform_entry(user),
     }
-    #[cfg(not(windows))]
-    {
-        keyring_core::Entry::new_in_store(&store, KEYRING_SERVICE, user).map_err(keyring_error)
-    }
+}
+
+#[cfg(windows)]
+fn platform_entry(user: &str) -> Result<keyring_core::Entry> {
+    // Kept on this machine: Enterprise persistence (the store's default) would roam with the profile.
+    let local = HashMap::from([("persistence", "Local")]);
+    keyring_core::Entry::new_in_store_with_modifiers(
+        &platform_store()?,
+        KEYRING_SERVICE,
+        user,
+        &local,
+    )
+    .map_err(keyring_error)
+}
+
+#[cfg(not(windows))]
+fn platform_entry(user: &str) -> Result<keyring_core::Entry> {
+    keyring_core::Entry::new_in_store(&platform_store()?, KEYRING_SERVICE, user)
+        .map_err(keyring_error)
 }
 
 #[cfg(target_os = "linux")]
