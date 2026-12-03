@@ -344,9 +344,15 @@ impl ClientTransport for HttpClientTransport {
             }));
         }
         let next_page = next_page_args(&headers, http_prov, &url, &sent_query);
-        let answer = |value: Value| match next_page {
-            Some(next_page) => CallOutput::Page { value, next_page },
-            None => CallOutput::Json(value),
+        let answer = |value: Value| {
+            // Without paging headers, an answer can name its next page itself (Microsoft Graph).
+            let next_page = next_page
+                .clone()
+                .or_else(|| body_next_page_args(&value, &url, &sent_query));
+            match next_page {
+                Some(next_page) => CallOutput::Page { value, next_page },
+                None => CallOutput::Json(value),
+            }
         };
         let mut body_bytes = Vec::new();
         while let Some(chunk) = body.next().await {
@@ -460,8 +466,44 @@ fn next_page_args(
         .iter()
         .filter_map(|v| v.to_str().ok())
         .find_map(link_next)?;
+    changed_query_args(sent_url, sent_query, &next, false)
+}
+
+/// The keys a JSON answer names its next page with: `@odata.nextLink` (OData 4, Microsoft Graph),
+/// `odata.nextLink` (OData 3), `nextLink` (Azure Resource Manager).
+const BODY_NEXT_LINKS: &[&str] = &["@odata.nextLink", "odata.nextLink", "nextLink"];
+
+/// The arguments for the next page from a link in the answer itself, when it is a JSON object with one
+/// of [`BODY_NEXT_LINKS`]. Only a link to the same path counts: its other query parameters can be passed
+/// back, a different path can't (the link stays in the answer).
+fn body_next_page_args(
+    answer: &Value,
+    sent_url: &str,
+    sent_query: &[(String, String)],
+) -> Option<Value> {
+    let next = BODY_NEXT_LINKS
+        .iter()
+        .find_map(|key| answer.get(*key)?.as_str())?;
+    changed_query_args(sent_url, sent_query, next, true)
+}
+
+/// The query parameters of `next` (resolved against `sent_url`) that differ from the ones the call
+/// sent: the template URL's query and the query arguments. `None` when none differ, or with
+/// `same_path` when `next` goes to another path.
+fn changed_query_args(
+    sent_url: &str,
+    sent_query: &[(String, String)],
+    next: &str,
+    same_path: bool,
+) -> Option<Value> {
     let base = url::Url::parse(sent_url).ok()?;
-    let next = base.join(&next).ok()?;
+    let next = base.join(next).ok()?;
+    if same_path
+        && (next.host_str() != base.host_str()
+            || next.path().trim_end_matches('/') != base.path().trim_end_matches('/'))
+    {
+        return None;
+    }
     let mut sent: Vec<(String, String)> = base
         .query_pairs()
         .map(|(k, v)| (k.into_owned(), v.into_owned()))
@@ -1470,6 +1512,113 @@ mod tests {
             );
         }
         map
+    }
+
+    /// A JSON answer that names its next page (Microsoft Graph's `@odata.nextLink`, measured live
+    /// 2026-12-03: Exchange lists page with `$skip`, directory and OneDrive lists with `$skiptoken`)
+    /// becomes a page whose `next_page` is the link's changed query parameters.
+    #[test]
+    fn an_answer_that_names_its_next_page_gives_next_page_arguments() {
+        let url = "https://graph.microsoft.com/v1.0/me/messages";
+        let sent = q(&[("$select", "subject"), ("$top", "2")]);
+        let answer = |key: &str, link: &str| json!({ key: link, "value": [{"id": "a"}] });
+        let skip = answer(
+            "@odata.nextLink",
+            "https://graph.microsoft.com/v1.0/me/messages?%24select=subject&%24top=2&%24skip=2",
+        );
+        assert_eq!(
+            body_next_page_args(&skip, url, &sent),
+            Some(json!({"$skip": "2"}))
+        );
+        let token = answer(
+            "@odata.nextLink",
+            "https://graph.microsoft.com/v1.0/me/messages?$select=subject&$top=2&$skiptoken=X%2BY",
+        );
+        assert_eq!(
+            body_next_page_args(&token, url, &sent),
+            Some(json!({"$skiptoken": "X+Y"}))
+        );
+        // OData 3 and Azure Resource Manager name it differently.
+        for key in ["odata.nextLink", "nextLink"] {
+            let a = answer(
+                key,
+                "https://graph.microsoft.com/v1.0/me/messages?$top=2&$skiptoken=Z",
+            );
+            assert_eq!(
+                body_next_page_args(&a, url, &sent),
+                Some(json!({"$skiptoken": "Z"}))
+            );
+        }
+        // Another path (or host) can't be passed back as arguments; the link stays in the answer.
+        for other in [
+            "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages?$skip=2",
+            "https://other.example/v1.0/me/messages?$skip=2",
+        ] {
+            assert_eq!(
+                body_next_page_args(&answer("@odata.nextLink", other), url, &sent),
+                None
+            );
+        }
+        assert_eq!(body_next_page_args(&json!({"value": []}), url, &sent), None);
+        assert_eq!(body_next_page_args(&json!([1, 2]), url, &sent), None);
+        assert_eq!(
+            body_next_page_args(&json!({"@odata.nextLink": 3}), url, &sent),
+            None
+        );
+    }
+
+    #[tokio::test]
+    async fn a_paged_odata_answer_carries_the_next_page_and_headers_win() {
+        let list = |Query(q): Query<HashMap<String, String>>| async move {
+            if q.get("$skiptoken").map(String::as_str) == Some("p2") {
+                return Json(json!({"value": [{"id": "b"}]})).into_response();
+            }
+            Json(json!({
+                "@odata.nextLink": "/v1.0/users?$top=1&$skiptoken=p2",
+                "value": [{"id": "a"}],
+            }))
+            .into_response()
+        };
+        let both = || async {
+            (
+                [("x-ms-continuationtoken", "h2")],
+                Json(json!({"@odata.nextLink": "/v1.0/both?$skiptoken=b2", "value": []})),
+            )
+        };
+        let addr = serve(
+            Router::new()
+                .route("/v1.0/users", get(list))
+                .route("/v1.0/both", get(both)),
+        )
+        .await;
+        let transport = HttpClientTransport::new();
+        let prov = provider_at(format!("http://{addr}/v1.0/users"));
+        let first = transport
+            .call_tool("t.users", args(&[("$top", json!(1))]), &prov)
+            .await
+            .unwrap();
+        assert_eq!(first["next_page"], json!({"$skiptoken": "p2"}));
+        assert_eq!(first["result"]["value"][0]["id"], "a");
+        let last = transport
+            .call_tool(
+                "t.users",
+                args(&[("$top", json!(1)), ("$skiptoken", json!("p2"))]),
+                &prov,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            last,
+            json!({"value": [{"id": "b"}]}),
+            "the last page is the answer alone"
+        );
+
+        let prov = provider_at(format!("http://{addr}/v1.0/both"));
+        let out = transport
+            .call_tool("t.both", HashMap::new(), &prov)
+            .await
+            .unwrap();
+        assert_eq!(out["next_page"], json!({"continuationToken": "h2"}));
     }
 
     #[test]

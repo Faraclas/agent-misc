@@ -25,6 +25,10 @@ const PAGING_NAMES: &[&str] = &[
     "after",
     "before",
     "cursor",
+    // OData (Microsoft Graph): `next_page` from an answer's `@odata.nextLink`.
+    "$skiptoken",
+    "$skip",
+    "$deltatoken",
 ];
 
 /// The most allowed values an error lists before pointing to `utcp schema`.
@@ -986,6 +990,21 @@ mod tests {
         check(json!({"owner": "o", "repo": "r", "continuationToken": "x"}))
             .0
             .unwrap();
+        // OData's, from an answer's `@odata.nextLink`, need no declaration either.
+        check(json!({"owner": "o", "repo": "r", "$skiptoken": "x", "$deltatoken": "d"}))
+            .0
+            .unwrap();
+        // `next_page` gives strings; a tool that declares `$skip` an integer still takes "2".
+        let schema = json!({"type": "object", "properties": {"$top": {"type": "integer"}, "$skip": {"type": "integer"}}});
+        let mut a = args(json!({"$top": 2, "$skip": "2"}));
+        check_arguments(
+            "msgraph_mail.list_messages",
+            &schema,
+            &json!({"type": "http"}),
+            &mut a,
+        )
+        .unwrap();
+        assert_eq!(a["$skip"], json!(2));
         let open = json!({"type": "object", "properties": {"a": {}}, "additionalProperties": true});
         let mut a = args(json!({"anything": 1}));
         check_arguments("m.t", &open, &json!({"type": "cli"}), &mut a).unwrap();

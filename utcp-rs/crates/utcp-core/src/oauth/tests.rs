@@ -564,6 +564,47 @@ async fn names_without_a_profile_and_setups_without_oauth_toml_get_no_tokens() {
     assert!(config_problem(&s.paths).unwrap().contains("oauth.toml"));
 }
 
+/// A profile named for one manual (`ONENOTE_API_TOKEN` for manual `onenote`) gives that manual its
+/// own sign-in; every other manual still gets the shared `API_TOKEN` (found live on Gentoo, where the
+/// shared token won and OneNote answered 401).
+#[tokio::test]
+async fn a_profile_named_for_the_manual_wins_over_the_shared_one() {
+    let s = setup(|_| {}).await;
+    let text = std::fs::read_to_string(s.paths.oauth_file()).unwrap();
+    let own = text
+        .split("[profiles.API_TOKEN]")
+        .nth(1)
+        .unwrap()
+        .to_string();
+    std::fs::write(
+        s.paths.oauth_file(),
+        format!("{text}\n[profiles.ONENOTE_API_TOKEN]{own}"),
+    )
+    .unwrap();
+    login(&s.paths, "API_TOKEN", None, &browser, &quiet)
+        .await
+        .unwrap();
+    login(&s.paths, "ONENOTE_API_TOKEN", None, &browser, &quiet)
+        .await
+        .unwrap();
+    let token = |manual: &'static str| {
+        let paths = s.paths.clone();
+        async move {
+            tokens_for_call(&paths, manual, &names(&["API_TOKEN"]))
+                .await
+                .unwrap()
+        }
+    };
+    assert_eq!(
+        token("onenote").await,
+        [("API_TOKEN".to_string(), "access-4".to_string())]
+    );
+    assert_eq!(
+        token("mail").await,
+        [("API_TOKEN".to_string(), "access-2".to_string())]
+    );
+}
+
 #[test]
 fn freshness_keeps_a_margin_of_five_minutes_or_half_the_lifetime() {
     let at = |obtained_at, expires_at| TokenRecord {

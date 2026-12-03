@@ -466,19 +466,24 @@ it never opens your files.
 
 ### Long Lists (Paging)
 
-APIs return long lists one page at a time and say in a response header that there is more. utcp prints such a page
-as `{"result": <answer>, "next_page": {...}}`; calling the same tool again with the same arguments plus the ones in
-`next_page` gets the next page. The last page prints the answer alone, as before. `--where`, `--fields` and `--out`
-apply to `result`, so a page whose items all fail `--where` still has `next_page` (and a note on stderr), and a
-batch item has `next_page` next to its `result`.
+APIs return long lists one page at a time and say, in a response header or in the answer, that there is more. utcp
+prints such a page as `{"result": <answer>, "next_page": {...}}`; calling the same tool again with the same arguments
+plus the ones in `next_page` gets the next page. The last page prints the answer alone, as before. `--where`,
+`--fields` and `--out` apply to `result`, so a page whose items all fail `--where`, or whose `--fields` leave out the
+answer's own next link, still has `next_page` (and a note on stderr), and a batch item has `next_page` next to its
+`result`.
 
-| Header | `next_page` |
+| Where the API says | `next_page` |
 | --- | --- |
-| `x-ms-continuationtoken` (Azure DevOps) | `{"continuationToken": "<token>"}`, or `{"x-ms-continuationtoken": "<token>"}` when the tool's `header_fields` declares that header |
-| `Link` with `rel="next"` (GitHub and other RFC 8288 APIs) | the query parameters of the next URL that differ from the ones this call sent, such as `{"page": "2"}` or a cursor `{"after": "..."}` |
+| `x-ms-continuationtoken` header (Azure DevOps) | `{"continuationToken": "<token>"}`, or `{"x-ms-continuationtoken": "<token>"}` when the tool's `header_fields` declares that header |
+| `Link` header with `rel="next"` (GitHub and other RFC 8288 APIs) | the query parameters of the next URL that differ from the ones this call sent, such as `{"page": "2"}` or a cursor `{"after": "..."}` |
+| `@odata.nextLink` in a JSON answer (Microsoft Graph; also `odata.nextLink`, and `nextLink` as in Azure Resource Manager), when there is no paging header | the same: the next link's changed query parameters, such as `{"$skiptoken": "..."}` or `{"$skip": "2"}` |
 
-An API that pages another way (a token in the body, such as `nextLink`) is printed unchanged; its own answer says
-how to ask for more. File answers ignore paging headers.
+The names utcp puts in `next_page` are accepted by every tool, declared or not (`continuationToken`, `page`, `after`,
+`before`, `cursor`, `$skiptoken`, `$skip`, `$deltatoken`), and a number written as a string passes an integer input.
+A next link in the answer to a different path (a delta query) can't be passed back as arguments, so it stays in the
+answer as it is. An API that pages another way (offsets in the request body, as Microsoft Graph's search) is printed
+unchanged; its own answer says how to ask for more. File answers ignore paging headers.
 
 ### Smaller JSON Answers (`--fields`, `--where`)
 

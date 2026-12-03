@@ -665,10 +665,18 @@ pub fn query_systemd_user_unit_state() -> Option<String> {
 /// Every env var name that `resolve_secret_var(manual_name, var_name, ..)` may read, in lookup order
 /// (may contain duplicates). Shared with `manual_env_var_names`, so the daemon's env allow-list
 /// always matches what lookups can actually reach.
+///
+/// A name that includes the manual (`msgraph__onenote_MSGRAPH_TOKEN`, `MSGRAPH_ONENOTE_MSGRAPH_TOKEN`) is
+/// a deliberate override for that one manual, so it comes before the shared `MSGRAPH_TOKEN` that every
+/// other manual uses.
 pub fn secret_var_candidates(manual_name: &str, var_name: &str) -> Vec<String> {
     let doubled_prefix = manual_name.replace('_', "__");
     let upper_prefix = manual_name.to_ascii_uppercase();
-    let mut out = vec![var_name.to_string()];
+    let mut out = vec![
+        format!("{}_{}", doubled_prefix, var_name),
+        format!("{}_{}", upper_prefix, var_name),
+        var_name.to_string(),
+    ];
     // If var_name is `MY_API_API_KEY`, extract suffix `API_KEY` and check `my__api_API_KEY`
     if let Some(suffix) = var_name.strip_prefix(&format!("{}_", upper_prefix)) {
         out.push(format!("{}_{}", doubled_prefix, suffix));
@@ -678,16 +686,14 @@ pub fn secret_var_candidates(manual_name: &str, var_name: &str) -> Vec<String> {
     if collapsed_upper != var_name {
         out.push(collapsed_upper);
     }
-    out.push(format!("{}_{}", doubled_prefix, var_name));
-    out.push(format!("{}_{}", upper_prefix, var_name));
     out
 }
 
 /// Resolve a variable placeholder `${VAR}` supporting UTCP's doubled-underscore rule:
 /// For manual `my_api`:
-/// 1. Exact `VAR` match in `.env` / environment
-/// 2. If `VAR` starts with `MY_API_`, also check `my__api_<SUFFIX>`
-/// 3. Also check `<manual_escaped>_<VAR>` (`my__api_API_KEY`) and `<MANUAL_UPPER>_<VAR>`
+/// 1. `<manual_escaped>_<VAR>` (`my__api_VAR`) and `<MANUAL_UPPER>_<VAR>`: an override for this manual
+/// 2. Exact `VAR` match in `.env` / environment
+/// 3. If `VAR` starts with `MY_API_`, also check `my__api_<SUFFIX>`, then the uppercase spelling
 pub fn resolve_secret_var<'a>(
     manual_name: &str,
     var_name: &str,
@@ -4193,6 +4199,30 @@ mod field_projection_tests {
         let r3 = resolve_secret_var("my_svc", "my__svc_API_KEY", &env_map).unwrap();
         assert_eq!(r3.0, "svc_upper_secret");
         assert_eq!(r3.1, "MY_SVC_API_KEY");
+    }
+
+    /// A value named for one manual overrides the shared one for that manual only (found live: an
+    /// OneNote-only token lost to the shared Graph token, and OneNote answered 401).
+    #[test]
+    fn a_value_named_for_the_manual_wins_over_the_shared_one() {
+        let env_map: HashMap<String, String> = [
+            ("MSGRAPH_TOKEN", "shared"),
+            ("MSGRAPH_ONENOTE_MSGRAPH_TOKEN", "onenote-upper"),
+            ("msgraph__calendar_MSGRAPH_TOKEN", "calendar-doubled"),
+        ]
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+        let via = |manual| resolve_secret_var(manual, "MSGRAPH_TOKEN", &env_map).unwrap();
+        assert_eq!(
+            via("msgraph_onenote"),
+            ("onenote-upper", "MSGRAPH_ONENOTE_MSGRAPH_TOKEN".into())
+        );
+        assert_eq!(
+            via("msgraph_calendar"),
+            ("calendar-doubled", "msgraph__calendar_MSGRAPH_TOKEN".into())
+        );
+        assert_eq!(via("msgraph_mail"), ("shared", "MSGRAPH_TOKEN".into()));
     }
 
     // The daemon's env allow-list: only names a manual's placeholders or `required_env_vars` can
