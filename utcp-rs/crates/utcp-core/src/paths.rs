@@ -187,6 +187,17 @@ impl UtcpPaths {
             .join(manual_file_name(manual_name))
     }
 
+    /// `oauth.toml`: the OAuth sign-in profiles (`utcp auth`).
+    pub fn oauth_file(&self) -> PathBuf {
+        self.config_dir.join("oauth.toml")
+    }
+
+    /// The encrypted OAuth token files (`<NAME>.enc`) and their locks. In the state folder, not the
+    /// config folder, so tokens never travel with a copied or synced configuration.
+    pub fn oauth_dir(&self) -> PathBuf {
+        self.state_dir.join("oauth")
+    }
+
     /// Acquire an exclusive advisory lock on `.utcp.lock` for cold-path mutations.
     pub fn acquire_write_lock(&self) -> Result<AdvisoryLockGuard> {
         self.ensure_dirs()?;

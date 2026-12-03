@@ -75,6 +75,10 @@ A fast, cross-platform (Linux & Windows), Zero-MCP **Universal Tool Calling Prot
 - **Secrets Stay Where You Keep Them:** Manuals store `${VAR}` placeholders only. Values come from `.env`, your shell,
   or a secrets command (`[secrets]` in `settings.toml`) that prints them from a shell file, `pass` or a keyring, so the
   daemon has them after a reboot without copying them anywhere. `utcp doctor` shows where each one comes from.
+- **OAuth Sign-In:** for APIs with short-lived tokens (Microsoft Graph, Google), `utcp auth login <VAR>` signs in as
+  an OAuth 2.0 public client (browser with PKCE, or a device code) for a profile you define in `oauth.toml`; one
+  sign-in serves every agent, and calls get a current token, refreshed automatically. Tokens are encrypted on disk
+  with a key kept in the OS keyring (or, chosen explicitly, a key file). utcp ships no client IDs.
 - **Manual Lifecycle:** `utcp deregister` takes a manual out of search but keeps its settings, hint, and saved copy;
   `utcp register <name>` (no source) brings it back offline; `--purge-cache` deletes it for good.
 - **Staging:** `utcp stage` adds a manual (or a new version of one) without agents seeing it. `utcp diff` shows the
@@ -155,6 +159,10 @@ utcp rollback --forget petstore
 
 # Check paths, the daemon, staged manuals, the secrets command and .env, each secret, and the skills
 utcp doctor
+
+# OAuth APIs: sign in once for a profile in ~/.config/utcp/oauth.toml; calls then refresh the token themselves
+utcp auth login MSGRAPH_TOKEN               # or --device-code without a browser on this machine
+utcp auth status
 
 # Add, check, or clear the few words agents see next to a manual's name in the skill
 utcp set-hint context7 'library and framework docs'

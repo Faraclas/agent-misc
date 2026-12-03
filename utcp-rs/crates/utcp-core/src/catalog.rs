@@ -407,6 +407,9 @@ pub struct DoctorReport {
     pub download_dir: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub download_dir_source: Option<crate::transfer::DownloadFolderSource>,
+    /// `oauth.toml` (`utcp auth`): its profiles and which are signed in; `None` without the file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oauth: Option<crate::oauth::OAuthOverview>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -432,6 +435,33 @@ pub const SOURCE_CALLER_SHELL: &str = "caller shell";
 pub const SOURCE_DAEMON_ENV: &str = "daemon environment";
 /// [`CredentialStatus::source`]: this process's environment, `environment.d` or the utcp `.env`.
 pub const SOURCE_ENV: &str = "environment";
+/// [`CredentialStatus::source`]: a profile in `oauth.toml` (`utcp auth login`). It wins over a value
+/// of the same name from anywhere else.
+pub const SOURCE_OAUTH: &str = "OAuth sign-in";
+
+/// Applies `oauth.toml` to a credential: a variable with an OAuth profile is set when the profile is
+/// signed in, and missing otherwise, whatever else sets it; the value it replaces is named.
+pub fn apply_oauth_profile(
+    status: &mut CredentialStatus,
+    paths: &UtcpPaths,
+    profiles: &BTreeSet<String>,
+) {
+    let Some(profile) = secret_var_candidates(&status.manual, &status.env_var)
+        .into_iter()
+        .find(|candidate| profiles.contains(candidate))
+    else {
+        return;
+    };
+    let replaced = status.source.take();
+    status.is_set = crate::oauth::has_sign_in(paths, &profile);
+    status.source = Some(match replaced {
+        Some(other) if status.is_set => {
+            format!("{SOURCE_OAUTH}, which wins over the {other} value")
+        }
+        _ => SOURCE_OAUTH.to_string(),
+    });
+    status.resolved_via = Some(profile);
+}
 
 impl UtcpRegistryConfig {
     pub fn load(paths: &UtcpPaths) -> Result<Self> {
@@ -2449,9 +2479,28 @@ pub async fn execute_loaded_tool(
     // Only touch env_map interpolation if `${` exists anywhere in provider JSON
     let raw_str = provider_val.to_string();
     if raw_str.contains("${") {
+        // OAuth profiles named by this tool's placeholders give current access tokens; they win
+        // over values of the same name from anywhere else.
+        let mut placeholders = BTreeSet::new();
+        collect_placeholders(&provider_val, &mut placeholders);
+        let tokens = crate::oauth::tokens_for_call(paths, manual_name, &placeholders).await?;
+        let with_tokens;
+        let env_map = if tokens.is_empty() {
+            env_map
+        } else {
+            with_tokens = {
+                let mut map = env_map.clone();
+                map.extend(tokens);
+                map
+            };
+            &with_tokens
+        };
         interpolate_provider_vars(&mut provider_val, manual_name, env_map, false);
         if let Some(err) = unset_placeholders_error(manual_name, &provider_val) {
-            return Err(err);
+            return Err(match crate::oauth::config_problem(paths) {
+                Some(problem) => err.context(format!("OAuth profiles not used: {problem}")),
+                None => err,
+            });
         }
     }
     let mut args = args;
@@ -3687,6 +3736,7 @@ pub async fn call_tool_direct(
     };
 
     if dry_run {
+        let env_map = crate::oauth::mark_signed_in(paths, &env_map);
         return dry_run_tool_from_manual(&manual, &manual_name, &tool_name, &args, &env_map)
             .map(|(request, note)| shape.with_note(note.as_deref()).for_dry_run(request));
     }
@@ -3853,6 +3903,7 @@ pub fn build_doctor_report(
     env_map.extend(secret_values.clone());
 
     let mut credentials = Vec::new();
+    let oauth_profiles = crate::oauth::profile_names(paths);
     let all = idx
         .manuals
         .iter()
@@ -3870,14 +3921,16 @@ pub fn build_doctor_report(
                 }
                 .to_string()
             });
-            credentials.push(CredentialStatus {
+            let mut status = CredentialStatus {
                 manual: m.name.clone(),
                 env_var: req_var.clone(),
                 resolved_via: resolved.map(|(_, via)| via),
                 is_set,
                 source,
                 staged,
-            });
+            };
+            apply_oauth_profile(&mut status, paths, &oauth_profiles);
+            credentials.push(status);
         }
     }
 
@@ -3908,6 +3961,7 @@ pub fn build_doctor_report(
         max_download_mb: settings.max_download_mb,
         download_dir: download_dir.to_string_lossy().into_owned(),
         download_dir_source: Some(download_dir_source),
+        oauth: crate::oauth::overview(paths),
     })
 }
 

@@ -2,8 +2,8 @@
 name: utcp-admin
 description: >-
   Change this machine's utcp setup: add, stage, promote, refresh or remove APIs and MCP servers (register, stage,
-  import-mcp, deregister), set manual hints and secrets, restart the utcp daemon or a stuck local MCP server, and find
-  out why utcp calls fail. To find and call tools, use the utcp-tools skill instead.
+  import-mcp, deregister), set manual hints and secrets, check OAuth sign-ins, restart the utcp daemon or a stuck
+  local MCP server, and find out why utcp calls fail. To find and call tools, use the utcp-tools skill instead.
 ---
 
 <!-- Written by utcp from its built-in template; edits here are overwritten. Rewrite it with
@@ -24,6 +24,9 @@ MCP servers. A change you make here changes them for all agents.
   `{{ENV_PATH}}`, or to the source their secrets command reads (`[secrets]` in `settings.toml`, `operating.md`
   section 3). Never ask for a secret value in the chat, never print `.env`, and never run the secrets command
   yourself: it prints the values. `{{BIN_NAME}} doctor` shows which secrets are set and where they come from.
+- OAuth: a variable with a profile in `oauth.toml` gets its token from a sign-in (`operating.md` section 3, OAuth
+  Sign-In). Signing in is for the user: when a call says a profile is not signed in, ask the user to run
+  `{{BIN_NAME}} auth login <NAME>` (`--device-code` without a browser). Edit `oauth.toml` only when the user asks.
 - Always pass `--hint` with a few words (60 characters at most) saying what the manual is for. Agents see it next to
   the manual's name in the utcp-tools skill.
 - After a change, check it: `{{BIN_NAME}} list <name>`, `{{BIN_NAME}} search "<keywords>"`, or
@@ -59,6 +62,8 @@ MCP servers. A change you make here changes them for all agents.
 {{BIN_NAME}} daemon stop-server <name>           # stop it until the next call starts it again
 {{BIN_NAME}} daemon status                       # version (WARNING: needs a restart); stopped: names daemon.log
 {{BIN_NAME}} daemon reload-env                   # pick up changed secrets (shell, .env, secrets command)
+{{BIN_NAME}} auth status                         # OAuth profiles: signed in, expiry, scopes (never a token)
+{{BIN_NAME}} auth refresh <NAME>                 # renew a profile's access token now
 {{BIN_NAME}} doctor                              # daemon, paths, secrets and their source, skill status
 ```
 
@@ -82,7 +87,8 @@ MCP servers. A change you make here changes them for all agents.
 
 1. What Runs Where (files and paths)
 2. First Setup (and every setting in `settings.toml`)
-3. Adding Tools (staging, secrets and the secrets command, MCP servers in containers, files tools send and receive)
+3. Adding Tools (staging, secrets and the secrets command, OAuth sign-in, MCP servers in containers, files tools
+   send and receive)
 4. Changing and Removing Manuals
 5. The Daemon
 6. Local MCP Servers

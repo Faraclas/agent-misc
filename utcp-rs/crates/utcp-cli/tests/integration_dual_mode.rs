@@ -1935,6 +1935,165 @@ async fn secrets_command_supplies_credentials_to_the_daemon_and_direct_mode() {
     run_ok(&env, &["daemon", "stop"]);
 }
 
+/// A mock identity provider for `utcp auth`: a device code that is approved at once, and a token
+/// endpoint that issues `access-<n>` with rotating refresh tokens.
+async fn spawn_mock_idp() -> String {
+    let issued = Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let device = |axum::Form(f): axum::Form<HashMap<String, String>>| async move {
+        assert_eq!(f["client_id"], "test-client");
+        Json(json!({
+            "device_code": "dev",
+            "user_code": "WDJB-MJHT",
+            "verification_uri": "https://idp.example/device",
+            "expires_in": 600,
+            "interval": 1,
+            "message": "Go to https://idp.example/device and enter WDJB-MJHT."
+        }))
+    };
+    let token = move |axum::Form(f): axum::Form<HashMap<String, String>>| {
+        let issued = issued.clone();
+        async move {
+            assert_eq!(f["client_id"], "test-client");
+            assert!(matches!(
+                f["grant_type"].as_str(),
+                "urn:ietf:params:oauth:grant-type:device_code" | "refresh_token"
+            ));
+            let n = issued.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+            Json(json!({
+                "access_token": format!("access-{n}"),
+                "token_type": "Bearer",
+                "expires_in": 3600,
+                "refresh_token": format!("refresh-{n}"),
+                "scope": "users.read"
+            }))
+        }
+    };
+    let app = Router::new()
+        .route("/device", post(device))
+        .route("/token", post(token));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    format!("http://{addr}")
+}
+
+/// `utcp auth` end to end through the binary: an OAuth profile named after the manual's variable
+/// fills it in direct mode and in the daemon, wins over a value from the environment, is refreshed
+/// by `auth refresh` (the daemon sees it), shows in `doctor`, and ends with `auth logout`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_oauth_sign_in_supplies_the_manuals_token_everywhere() {
+    let base_url = spawn_mock_api().await;
+    let idp = spawn_mock_idp().await;
+    let env = IsolatedEnv::new();
+    run_ok(
+        &env,
+        &["register", "dyn_api", &format!("{base_url}/openapi.json")],
+    );
+    let key_file = env.tmp.path().join("secret").join("utcp-oauth.key");
+    std::fs::write(
+        env.tmp.path().join("config/oauth.toml"),
+        format!(
+            "store = \"key-file\"\nkey_file = {}\n\n[profiles.DYN_API_API_KEY]\n\
+             token_url = \"{idp}/token\"\ndevice_authorization_url = \"{idp}/device\"\n\
+             client_id = \"test-client\"\nscopes = [\"users.read\"]\nflow = \"device-code\"\n",
+            toml_string(&key_file.display().to_string())
+        ),
+    )
+    .unwrap();
+
+    // Before the sign-in a call fails and names the command; doctor shows the profile missing.
+    let err = run_err(&env, &["call", "dyn_api.get_user", r#"{"user_id": "x"}"#]);
+    assert!(
+        err.contains("not signed in") && err.contains("utcp auth login DYN_API_API_KEY"),
+        "{err}"
+    );
+    let doctor = doctor_json(&env);
+    assert_eq!(credential(&doctor, "dyn_api")["is_set"], false);
+    assert_eq!(credential(&doctor, "dyn_api")["source"], "OAuth sign-in");
+    let text = run_ok(&env, &["doctor"]);
+    assert!(text.contains("utcp auth login DYN_API_API_KEY"), "{text}");
+    assert!(text.contains("OAuth Profiles    : 1 in"), "{text}");
+
+    let out = env
+        .cmd()
+        .args(["auth", "login", "DYN_API_API_KEY"])
+        .output()
+        .unwrap();
+    let (stdout, stderr) = (
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr),
+    );
+    assert!(out.status.success(), "{stdout}\n{stderr}");
+    assert!(stderr.contains("enter WDJB-MJHT"), "{stderr}");
+    assert!(
+        stdout.contains("Signed in DYN_API_API_KEY") && stdout.contains("renewed automatically"),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("access-") && !stderr.contains("access-"));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&key_file).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+    let sealed = std::fs::read(env.tmp.path().join("state/oauth/DYN_API_API_KEY.enc")).unwrap();
+    assert!(!String::from_utf8_lossy(&sealed).contains("access-1"));
+
+    assert_eq!(call_auth(&env), "Bearer access-1");
+    // A value of the same name from elsewhere doesn't replace the sign-in.
+    let out = env
+        .cmd()
+        .env("DYN_API_API_KEY", "from-environment")
+        .args(["call", "dyn_api.get_user", r#"{"user_id": "x"}"#])
+        .output()
+        .unwrap();
+    let answer: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(answer["auth"], "Bearer access-1");
+    let dry = run_ok(
+        &env,
+        &[
+            "call",
+            "dyn_api.get_user",
+            r#"{"user_id": "x"}"#,
+            "--dry-run",
+        ],
+    );
+    assert!(dry.contains("REDACTED:DYN_API_API_KEY"), "{dry}");
+
+    let status = run_ok(&env, &["auth", "status", "--json"]);
+    let status: Value = serde_json::from_str(&status).unwrap();
+    let profile = &status["profiles"][0];
+    assert_eq!(profile["name"], "DYN_API_API_KEY");
+    assert_eq!(profile["signed_in"], true);
+    assert_eq!(profile["refresh_token"], true);
+    assert_eq!(profile["scope"], "users.read");
+    assert!(!status.to_string().contains("access-"), "{status}");
+
+    // The daemon uses the same sign-in, and sees a refresh made by another process.
+    run_ok(&env, &["daemon", "start"]);
+    assert_eq!(call_auth(&env), "Bearer access-1");
+    let doctor = doctor_json(&env);
+    assert_eq!(credential(&doctor, "dyn_api")["is_set"], true);
+    assert_eq!(credential(&doctor, "dyn_api")["source"], "OAuth sign-in");
+    let out = run_ok(&env, &["auth", "refresh", "DYN_API_API_KEY"]);
+    assert!(out.contains("Refreshed DYN_API_API_KEY"), "{out}");
+    assert_eq!(call_auth(&env), "Bearer access-2");
+
+    let out = run_ok(&env, &["auth", "logout", "DYN_API_API_KEY"]);
+    assert!(
+        out.contains("Deleted DYN_API_API_KEY's saved tokens"),
+        "{out}"
+    );
+    let err = run_err(&env, &["call", "dyn_api.get_user", r#"{"user_id": "x"}"#]);
+    assert!(err.contains("not signed in"), "{err}");
+    let out = run_ok(&env, &["auth", "logout", "DYN_API_API_KEY"]);
+    assert!(out.contains("was not signed in"), "{out}");
+
+    let err = run_err(&env, &["auth", "login", "NO_SUCH_PROFILE"]);
+    assert!(err.contains("no profile NO_SUCH_PROFILE"), "{err}");
+    run_ok(&env, &["daemon", "stop"]);
+}
+
 /// `node` from `PATH`, linked into `<tmp>/My Tools (x86)/` (no parentheses on Unix, where the command
 /// check refuses them), and returned as that absolute path.
 fn node_in_folder_with_awkward_name(env: &IsolatedEnv) -> String {

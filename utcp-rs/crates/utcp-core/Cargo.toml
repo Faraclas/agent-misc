@@ -26,11 +26,14 @@ dotenvy.workspace = true
 eventsource-stream.workspace = true
 fs2.workspace = true
 futures.workspace = true
+keyring-core.workspace = true
 notify.workspace = true
+oauth2.workspace = true
 once_cell.workspace = true
 pin-project.workspace = true
 regex.workspace = true
 reqwest.workspace = true
+ring.workspace = true
 rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -55,7 +58,13 @@ smartstring = { version = "1.0", features = ["serde"], optional = true }
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+# The OS keyring that holds the OAuth token files' key: Secret Service on Linux (pure-Rust D-Bus),
+# Credential Manager on Windows. Other platforms use `store = "key-file"`.
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus-secret-service-keyring-store = { version = "1.0", features = ["rt-tokio-crypto-rust"] }
+
 [target.'cfg(windows)'.dependencies]
+windows-native-keyring-store = "1.1"
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
     "Win32_Security",

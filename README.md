@@ -23,6 +23,8 @@ A fast, cross-platform (Linux & Windows), direct **Universal Tool Calling Protoc
   takes about 12 ms standalone and 7 ms through the daemon (Linux, measured 2026-12-01).
 - **Secrets Stay Where You Keep Them:** manuals store `${VAR}` placeholders only; an optional secrets command prints
   the values from a shell file, `pass` or a keyring, so the daemon has them at login without copying them anywhere.
+  For OAuth APIs (Microsoft Graph, Google), `utcp auth login` signs in once and calls get refreshed tokens, kept
+  encrypted with a key in the OS keyring.
 - **Staging:** `utcp stage` adds a manual without agents seeing it; `diff` (what changed in each tool),
   `search --staged` and `call --staged`, then `promote <name>` (or `discard`), and `rollback` to the version a promote
   replaced.

@@ -19,6 +19,8 @@ calls. All agents of one user on one machine share the same manuals, secrets and
 | Registry (which manuals, their sources, hints) | `~/.config/utcp/.utcp_config.json` | `%APPDATA%\utcp\config\.utcp_config.json` |
 | Secrets (`NAME=value` lines) | `~/.config/utcp/.env` | `%APPDATA%\utcp\config\.env` |
 | Settings (and the optional secrets command) | `~/.config/utcp/settings.toml` | `%APPDATA%\utcp\config\settings.toml` |
+| OAuth sign-in profiles (`utcp auth`) | `~/.config/utcp/oauth.toml` | `%APPDATA%\utcp\config\oauth.toml` |
+| OAuth tokens, encrypted | `~/.local/state/utcp/oauth/` | `%LOCALAPPDATA%\utcp\data\oauth\` |
 | Saved manuals and search index | `~/.cache/utcp/` | `%LOCALAPPDATA%\utcp\cache\` |
 | Staged manuals, and the versions `promote` replaced | `~/.cache/utcp/manuals/staged/`, `.../previous/` | `%LOCALAPPDATA%\utcp\cache\manuals\staged\`, `...\previous\` |
 | Daemon socket | `$XDG_RUNTIME_DIR/utcp.sock` | `\\.\pipe\utcp-<USERNAME>` |
@@ -269,8 +271,9 @@ use and ignores all others. There are three places for a value:
   stops.
 
 If a name has values in several places, the secrets command wins, then your shell, then `.env` and the daemon's own
-environment. If a call or import fails because a variable is missing, the error names it. `utcp doctor` shows each
-variable as `[SET]` (with where it came from) or `[MISSING]`.
+environment; an OAuth profile of that name (below) wins over all of them. If a call or import fails because a
+variable is missing, the error names it. `utcp doctor` shows each variable as `[SET]` (with where it came from) or
+`[MISSING]`.
 
 Agents should ask the user to add a secret and should never ask for its value in the chat.
 
@@ -304,6 +307,87 @@ Two examples to copy and adjust ship in the release archives and in `examples/` 
 
 The program prints secrets to its stdout, so do not run it in a terminal to test it: run `utcp doctor`, which names
 the variables it printed.
+
+### OAuth Sign-In (`utcp auth`)
+
+Some APIs (Microsoft Graph, Google) take short-lived access tokens from an OAuth 2.0 sign-in instead of a fixed key.
+For those, utcp signs in itself. A profile in `oauth.toml` is named after the variable the manual reads; after
+`utcp auth login`, every call that needs that variable gets a current access token, renewed with the refresh token
+before it expires. Manuals don't change: they keep `${VAR}`.
+
+```toml
+# ~/.config/utcp/oauth.toml
+[profiles.MSGRAPH_TOKEN]                   # the manual sends: Authorization: Bearer ${MSGRAPH_TOKEN}
+issuer = "https://login.microsoftonline.com/<tenant-id>/v2.0"
+client_id = "<an application (client) ID your organization allows>"
+scopes = ["https://graph.microsoft.com/.default", "offline_access"]
+# flow = "device-code"                     # default "browser"
+# redirect_uri = "http://127.0.0.1"        # default "http://localhost"; utcp adds the port
+# redirect_port = 53682                    # default: a free port
+# login_hint = "you@example.com"           # preselects the account on the sign-in page
+```
+
+- **`issuer`:** utcp reads the endpoints from its discovery document. `authorize_url`, `token_url` and
+  `device_authorization_url` set them directly (each wins over the discovered one); without `issuer`, `token_url`
+  is required.
+- **`client_id`:** utcp ships none. Use a client your organization allows: its own app registration or a published
+  public client. OAuth public clients have no secret; the provider enforces sign-in, MFA, Conditional Access and
+  consent.
+- **`scopes`:** Microsoft Entra issues a refresh token only when `offline_access` is in the list. Without one, the
+  access token can't be renewed, and `auth login` and `auth status` say so.
+- **`redirect_uri`:** must match the client's registration. Microsoft Graph CLI's client accepts `http://localhost`
+  with any port but not `127.0.0.1` (measured 2026-12-02); Google and RFC 8252 prefer `http://127.0.0.1`. Entra
+  ignores the port only for `localhost`. With `localhost`, utcp listens on both `127.0.0.1` and `[::1]` (a browser
+  may use either), never on another interface, and only for the sign-in.
+
+```sh
+utcp auth login MSGRAPH_TOKEN                # sign in in the browser on this machine
+utcp auth login MSGRAPH_TOKEN --device-code  # a code to enter on any device: SSH, servers, containers
+utcp auth status [MSGRAPH_TOKEN]             # expiry, refresh token, granted scopes; never a token
+utcp auth refresh MSGRAPH_TOKEN              # renew now (calls renew on their own)
+utcp auth logout MSGRAPH_TOKEN               # delete the saved tokens
+```
+
+- **Calls never prompt.** Without a usable sign-in a call fails and names the `utcp auth login` command to run. The
+  daemon notices a sign-in, refresh or logout by the token file changing: no restart.
+- **A profile wins** over a value of the same name from the secrets command, your shell or `.env`; `utcp doctor`
+  shows the variable as `from OAuth sign-in` and names the value it replaces.
+- **A changed profile needs a new sign-in.** When its issuer, endpoints, client or scopes change, utcp stops using
+  the old token.
+- **`logout` deletes the tokens on this machine only.** The sign-in at the provider ends when its refresh token
+  expires (Microsoft Entra: 90 days unused).
+- **Scopes don't separate read from write.** Providers such as Entra put every scope consented for a client and API
+  into its tokens, not only those requested: measured 2026-12-02, a token requested for `Files.Read.All` with
+  Microsoft Graph CLI's client carried all 30 scopes consented for it, write scopes included. Two profiles with one
+  client but different scopes therefore get the same rights. What keeps an agent read-only is the manual (a manual
+  without write tools can't write); token-level separation needs separate clients.
+
+#### Where Tokens Are Kept
+
+Each profile's tokens are one file, `oauth/<NAME>.enc` in utcp's state folder (table in section 1), encrypted with
+ChaCha20-Poly1305 under one random key per installation. They never sit in the config folder, so a copied or
+synced configuration never carries them. The key is in the OS keyring by default (`store = "auto"` or
+`"keyring"`): Secret Service on Linux (GNOME Keyring, KWallet), Credential Manager on Windows (entry `utcp`,
+`oauth-key-...`, kept on this machine). Only the 32-byte key goes there: one Entra access token is larger than the
+2,560 bytes Credential Manager holds per secret.
+
+Without a keyring (a container, a server without a desktop session), `auth login` fails and says so; utcp never
+falls back to storing tokens in the clear. There, choose a key file:
+
+```toml
+# top of oauth.toml
+store = "key-file"
+key_file = "/run/secrets/utcp-oauth-key"   # created (mode 600) at the first sign-in when missing
+```
+
+- A key file protects the tokens only as well as its permissions do, like the plaintext token files `gh` and `az`
+  write where there is no keyring. On Linux, utcp refuses a key file that other users can read.
+- Keep it outside the state folder (a mounted secret, excluded from snapshots and backups), so a copy of the state
+  folder alone can't decrypt the tokens.
+- If the key is lost (a reset keyring, another machine), the token files can't be read: sign in again.
+
+Agents may run `utcp auth status`, but signing in is for the user: an agent should ask the user to run
+`utcp auth login <NAME>`.
 
 ### MCP Servers in Containers
 

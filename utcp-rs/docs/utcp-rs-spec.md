@@ -220,6 +220,8 @@ upstream's core engine and outbound transports active out of the box:
 | **`settings.toml`** | The user's settings (`cache_on_register`, `daemon_idle_timeout_mins`, `max_upload_mb`, `max_download_mb`, `download_dir`, media spool) and the optional `[secrets]` command (`command`, `timeout_secs`). Created from a commented template on first use; each run adds settings a newer utcp knows (never changing existing lines; old file kept as `settings.toml.bak`). One list in `settings_file.rs` drives the template, the sync and `doctor`'s unknown-setting check. An invalid file is left alone, reported by the daemon and `doctor`, and the defaults apply | `~/.config/utcp/settings.toml` | `%APPDATA%\utcp\config\settings.toml` |
 | **`.utcp_config.json`** | Shared UTCP manual registry (machine-wide per user) | `~/.config/utcp/.utcp_config.json` | `%APPDATA%\utcp\config\.utcp_config.json` |
 | **`.env`** | Namespaced API secrets (`chmod 600` / user ACL) | `~/.config/utcp/.env` | `%APPDATA%\utcp\config\.env` |
+| **`oauth.toml`** | OAuth sign-in profiles (`utcp auth`, section 4.6): one per variable, plus where the token files' key is (`store`, `key_file`). Read again when it changes (one `stat` per call) | `~/.config/utcp/oauth.toml` | `%APPDATA%\utcp\config\oauth.toml` |
+| **`oauth/<NAME>.enc`, `<NAME>.lock`, `key.lock`** | A profile's tokens, sealed with ChaCha20-Poly1305 (`0600`, folder `0700`), and the locks for its refresh and for creating the key | `~/.local/state/utcp/oauth/` | `%LOCALAPPDATA%\utcp\data\oauth\` |
 | **`manuals/*.utcp.json`** | Converted & cached UTCP manuals on disk | `~/.cache/utcp/manuals/` | `%LOCALAPPDATA%\utcp\cache\manuals\` |
 | **`manuals/staged/`, `manuals/previous/`** | Staged manuals (`utcp stage`), and the version each `promote` replaced (`utcp rollback`) | `~/.cache/utcp/manuals/staged/`, `.../previous/` | `%LOCALAPPDATA%\utcp\cache\manuals\staged\`, `...\previous\` |
 | **`search_index.bin`** | Pre-computed tool metadata & schema index | `~/.cache/utcp/search_index.bin` | `%LOCALAPPDATA%\utcp\cache\search_index.bin` |
@@ -344,7 +346,8 @@ the single machine-wide user daemon maintains:
       reload (`notify` on the config folder, which covers `register` and `settings.toml` edits) and on
       `reload-env`, outside the catalog lock. A failed run keeps the values of the last good one. A new failure and
       the recovery are logged to stderr and `daemon.log`, not every repeat.
-    - **Precedence:** secrets command > pushed or absorbed caller variables > startup environment and `.env`.
+    - **Precedence:** an OAuth profile of that name (section 4.6) > secrets command > pushed or absorbed caller
+      variables > startup environment and `.env`.
     - `daemon status --json` and `doctor` show its last run (`secrets_command`: command, error, provided names).
   - **Startup warnings:** after loading, the daemon writes to stderr (the journal) and `daemon.log` an invalid
     `settings.toml`, a failed secrets command, and every required variable still unset, with its manual.
@@ -470,6 +473,69 @@ Even when running without the daemon, Direct Mode remains sub-2ms on Linux:
 - Every item's answer or error is printed; when any item failed, `utcp batch` then exits with status 2 (and
   `utcp: k of n batch items failed (ids: ...)` on stderr). A batch that could not run at all exits with 1.
 
+### 6. OAuth 2.0 Sign-In (`utcp auth`, `oauth/`)
+
+Some APIs take short-lived OAuth access tokens instead of a fixed key (Microsoft Graph, Google). utcp is an OAuth 2.0
+public client for them: it signs in, keeps the tokens encrypted, and fills the manual's `${VAR}` with a current
+access token on every call. Prior art, checked 2026-12-02: the MCP authorization spec (2026-07-28), `gh auth`,
+Azure CLI (MSAL), `rclone`, Microsoft Graph CLI, Electron `safeStorage`, Entra's refresh-token, device-code and
+redirect-URI documentation, RFC 8252 and RFC 9700.
+
+- **Profiles (`oauth.toml`, `config.rs`):** `[profiles.<NAME>]`, where `NAME` is the variable a manual reads:
+  `issuer` (OIDC discovery, then RFC 8414) or `authorize_url` / `token_url` / `device_authorization_url`, each
+  winning over the discovered one; `client_id`; `scopes`; `flow` (`browser`, default, or `device-code`);
+  `redirect_uri` (`http://localhost`, `http://127.0.0.1` or `http://[::1]`, with an optional path; no port);
+  `redirect_port`; `login_hint`. Unknown keys, http endpoints other than loopback, and a non-loopback redirect are
+  refused. utcp ships no profiles and no client IDs, and restricts none.
+- **Sign-in (`flow.rs`, the `oauth2` crate over utcp's `reqwest` with redirects off):**
+  - Browser: PKCE S256, `state`, and a one-sign-in listener on `127.0.0.1` (and `[::1]` on the same port for
+    `localhost`, since a browser may resolve it to either), never another interface. The redirect sent is the
+    configured one plus the port (`http://localhost:<port>`, no slash added: Microsoft Graph CLI's registration
+    accepts it, and Entra ignores the port only for `localhost`). Requests to other paths or with another `state`
+    get an error page and are ignored; an `error` answer ends the sign-in with its code and the first line of its
+    description. Five minutes at most.
+  - Device code (RFC 8628): prints the server's `message` (Entra and Google send one), else `verification_uri`
+    and `user_code`, then polls at `interval` (`slow_down` adds 5 s); any other error ends it.
+  - Only bearer tokens are accepted. A server's error is reported as its code and the first line of its
+    description (Entra's run on with trace ids); no token or code ever appears in an error or output.
+- **Storage (`store.rs`):** one file per profile, `MAGIC "UTCPOAT1" || 12-byte random nonce || ciphertext`, the
+  ChaCha20-Poly1305 (`ring`) seal of a JSON record: the profile's binding (a hash of issuer, endpoints, client and
+  sorted scopes), the token endpoint, access token, expiry, issue time, refresh token and granted `scope`. The
+  associated data is the magic plus the profile name, so a file renamed to another profile fails. Written to a
+  `0600` temporary file and renamed. The 32-byte key, base64, is one per installation (keyring entry
+  `utcp` / `oauth-key-<hash of the state folder>`, so separate setups have separate keys), created at the first
+  sign-in under `key.lock`:
+  - `store = "auto"` (default) or `"keyring"`: Secret Service through `zbus` on Linux (pure Rust, so the static
+    musl build keeps working), Credential Manager on Windows with `Local` persistence (no roaming). Tokens
+    themselves can't go there: Credential Manager holds at most 2,560 bytes per secret, and one Entra access token
+    is 3,424 bytes. Without a keyring the command fails and names `key-file`; there is no silent fallback (as
+    Microsoft Graph CLI's token cache refuses unencrypted storage, unlike `gh`'s plaintext fallback).
+  - `store = "key-file"`, `key_file = "<path>"`: the key in a file created with `0600` and `create_new`; on Unix a
+    file that isn't a regular file owned by the user, or that group or others can read, is refused.
+- **Calls (`tokens_for_call`, from `execute_loaded_tool`, so direct mode, the daemon and both kinds of `batch`):**
+  the tool's `${VAR}` placeholders whose lookup names (`secret_var_candidates`) include a profile get that
+  profile's access token, inserted under the placeholder's own name so it wins over every other source. A token
+  is current while `now + min(300 s, lifetime / 2) < expires_at` (no expiry given: until refreshed by hand).
+  - In memory per process (the daemon keeps it between calls), keyed by state folder and profile, with the token
+    file's modification time and size: one `stat` per call. Another process's refresh, a new sign-in or a
+    `logout` changes the file, so the daemon rereads it; no reload or restart.
+  - Refresh is single-flight: an async mutex per profile in the process, then the profile's `.lock` (`fs2`)
+    across processes. Under the lock the file is read again, and a token another process already refreshed is
+    used as is, so a rotated refresh token is never spent twice (RFC 9700 servers revoke the whole grant when
+    one is). The new record, with the rotated refresh token (or the old one when none came back), is written
+    before the lock is released. Blocking work (keyring, files, locks) runs on `spawn_blocking`.
+  - A call never prompts: no sign-in, a changed profile (binding), an expired token without a refresh token, or
+    `invalid_grant` each fail the call with `Run \`utcp auth login <NAME>\``. An unusable `oauth.toml` disables
+    OAuth (calls fall back to the other sources), and an unset placeholder's error then says why.
+- **Reports without the key:** `doctor` and the daemon's credentials show a profile's variable as set when its
+  token file exists, from `OAuth sign-in` (naming the value it replaces), and `--dry-run` shows it as
+  `***REDACTED:VAR***`; neither reads the keyring. `utcp auth status` decrypts to show expiry, refresh token and
+  scopes, never a token.
+- **Not yet:** OAuth for MCP servers over HTTP (protected-resource discovery, `resource`), `response_mode=
+  form_post`, a client secret for Google desktop clients, tenant pinning from the ID token, an `iss` check on the
+  redirect (RFC 9207; Entra's `common` issuer differs from the tenant issuer it reports), and revocation on
+  `logout` (Entra has no revocation endpoint for refresh tokens).
+
 ---
 
 ## 5. Manual Ingestion, OpenAPI Conversion & Caching (`utcp-core`)
@@ -565,10 +631,11 @@ the API ignores (the call succeeds with the wrong data), and an unset secret goe
 each `batch` item check before sending, through the daemon and in direct mode, and an error says
 `Nothing was sent`:
 
-- **Secrets:** every `${VAR}` placeholder the manual's call template uses must have a value (secrets command,
-  environment, `.env`): `these placeholders were not set: VAR (manual m needs it). Nothing was sent. ...` with
-  where to set it and `utcp doctor`. `--dry-run` shows a set secret as `***REDACTED:VAR***` and an unset one as
-  `***UNSET:VAR***`.
+- **Secrets:** every `${VAR}` placeholder the manual's call template uses must have a value (OAuth profile,
+  secrets command, environment, `.env`): `these placeholders were not set: VAR (manual m needs it). Nothing was
+  sent. ...` with where to set it and `utcp doctor`. A placeholder with an OAuth profile and no usable sign-in fails
+  instead with `OAuth profile VAR: not signed in. Run \`utcp auth login VAR\`.` (section 4.6). `--dry-run` shows a
+  set secret as `***REDACTED:VAR***` and an unset one as `***UNSET:VAR***`.
 - **Arguments** (`arguments.rs`, against the tool's input schema; every problem is listed together, then
   `utcp schema <manual.tool>`):
   - Every `required` input without a `default`, and every `{name}` left in an HTTP URL template, must be passed,
@@ -762,7 +829,11 @@ bypass the daemon and force standalone execution.
 | `utcp log stats [--json]` | How agents use utcp, from the log files (logging on), else the running daemon's last 500 entries: callers; searches, the share followed by a call, and the share with words no tool has (with those words, most searched first: vocabulary a manual lacks); calls, ok, made without reading that tool's schema first, first-try success per tool called and failures fixed by a later call, and the tools that fail most; batches. Entries of one caller link within 30 minutes (`activity::STATS_LINK_SECS`). | Cold (log files or Daemon IPC) |
 | `utcp log recent [--limit 20] [--failed] [--json]` | Shows recent calls, newest first, with the full redacted error text of failures, in local time to the second (`--json` keeps the stored RFC 3339 UTC timestamps). Reads the daemon's in-memory ring (last 500 calls, works with logging off); without a daemon it reads the log files. | Hot (Daemon IPC) |
 | `utcp media <status \| clear>` | Inspects or clears the bounded media spool (`$XDG_RUNTIME_DIR/utcp-media` on Linux, `%TEMP%\utcp-media` on Windows). | Cold (Sync) |
-| `utcp doctor [--json]` | Checks daemon status (with the daemon's version, `daemon_version` in `--json`, and a warning when it differs from the CLI's), config paths, index freshness, the number of staged manuals, credential status (`SET` vs. `MISSING`, with the source: `secrets command`, `caller shell`, `daemon environment`, or `environment` without a daemon; one line per secret listing every manual that uses it, staged ones marked), the secrets command (always shown: its last run, or `not set`), the `.env` file (always shown, with whether it exists), an invalid `settings.toml`, the settings file and any setting in it with no effect (with a hint such as a commented section header), the upload and download limits, the downloads folder and where it comes from, logging state, and IDE skills (in a separate setup, which compares the skills with its own manuals, an `OUTDATED` line gets a note that `sync-ides` there would replace skills another setup wrote). With the daemon running, the credentials and secrets command are the daemon's (what calls use). | Cold (Sync) |
+| `utcp auth login <NAME> [--device-code \| --browser] [--no-browser]` | Signs in for the `oauth.toml` profile `NAME` (section 4.6) in this process: makes the token files' key ready first (so a missing keyring fails before the sign-in), discovers the endpoints, then the browser flow (opens the page with `xdg-open` / `rundll32 url.dll,FileProtocolHandler`, or with `--no-browser` only prints its address) or the device-code flow (`--device-code`, or the profile's `flow`). Instructions go to stderr; stdout gets `Signed in NAME: access token expires <time> (in N min), renewed automatically.` (or why it can't be renewed) and the granted scopes. Ctrl+C cancels. | Cold (Async Direct) |
+| `utcp auth status [<NAME>] [--json]` | The profiles file, where the key is, the token folder, and per profile: signed in, expiry, refresh token, granted scopes and any problem with what to run (`--json`: `config_file`, `key_store`, `token_folder`, `profiles: [{name, signed_in, expires_at, expires_in_secs, refresh_token, scope, problem}]`). Reads the token files; refreshes nothing. | Cold (Sync) |
+| `utcp auth refresh <NAME>` | Refreshes the access token now under the profile's lock and prints the new expiry. | Cold (Async Direct) |
+| `utcp auth logout <NAME>` | Deletes the profile's token file under its lock (the daemon stops using it at the next call); the provider's sign-in is not revoked. | Cold (Sync) |
+| `utcp doctor [--json]` | Checks daemon status (with the daemon's version, `daemon_version` in `--json`, and a warning when it differs from the CLI's), config paths, index freshness, the number of staged manuals, credential status (`SET` vs. `MISSING`, with the source: `OAuth sign-in` (naming a value it replaces; a profile not signed in is `MISSING` with its `utcp auth login` command), `secrets command`, `caller shell`, `daemon environment`, or `environment` without a daemon; one line per secret listing every manual that uses it, staged ones marked), the secrets command (always shown: its last run, or `not set`), the `.env` file (always shown, with whether it exists), the OAuth profiles (`OAuth Profiles`: how many, how many signed in, and where the key is; `oauth` in `--json`; read without the key), an invalid `settings.toml`, the settings file and any setting in it with no effect (with a hint such as a commented section header), the upload and download limits, the downloads folder and where it comes from, logging state, and IDE skills (in a separate setup, which compares the skills with its own manuals, an `OUTDATED` line gets a note that `sync-ides` there would replace skills another setup wrote). With the daemon running, the credentials and secrets command are the daemon's (what calls use). | Cold (Sync) |
 | `utcp sync-ides [--global] [--workspace <dir>] [--status] [--print-skill]` | Installs or repairs the `utcp-tools` and `utcp-admin` skills (plus `utcp-admin/operating.md`) across Zed, VS Code, Copilot CLI, Antigravity CLI, and Hermes without requiring Windows Admin symlink privileges. `--print-skill` writes the rendered `utcp-tools` skill to stdout (release archives and ebuilds). | Cold (Sync) |
 | `utcp ui` | Launches the interactive `ratatui` companion Terminal UI (does not auto-enable logging). | Interactive |
 
@@ -1184,6 +1255,7 @@ EOF
 
 - **"Nothing was sent":** the arguments don't fit the tool. Fix them from `schema`. A secret that isn't set is
   for the user to set.
+- **"Not signed in":** ask the user to run the `auth login` command the error names.
 - **The API said no:** the error has its status and answer. When rate-limited, wait as long as it says.
   `utcp log recent --failed` lists recent failures.
 - **A size limit** (`max_upload_mb`, `max_download_mb`): tell the user; don't change it unless asked.

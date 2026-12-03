@@ -16,6 +16,7 @@ pub mod ipc_files;
 pub mod loader;
 pub mod media;
 pub mod migration;
+pub mod oauth;
 pub mod openapi;
 pub mod paths;
 pub mod plugins;

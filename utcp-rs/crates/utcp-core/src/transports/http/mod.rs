@@ -1184,6 +1184,98 @@ mod tests {
         assert!(err.contains("{\"file\": \"<path>\"}"), "{err}");
     }
 
+    /// A redirect to another host (Microsoft Graph's file downloads redirect to a pre-authenticated
+    /// URL elsewhere) must not carry the caller's credentials; a redirect on the same host keeps them.
+    /// Two ports on 127.0.0.1 are two origins, as two hosts are.
+    #[tokio::test]
+    async fn a_redirect_to_another_host_drops_authorization_and_cookie() {
+        use axum::response::Redirect;
+        let seen = |headers: axum::http::HeaderMap| async move {
+            Json(json!({
+                "authorization": headers.contains_key("authorization"),
+                "cookie": headers.contains_key("cookie"),
+                "x-other": headers.contains_key("x-other"),
+            }))
+        };
+        let other = serve(Router::new().route("/land", get(seen))).await;
+        let origin = serve(
+            Router::new()
+                .route(
+                    "/away",
+                    get(
+                        move || async move { Redirect::temporary(&format!("http://{other}/land")) },
+                    ),
+                )
+                .route("/here", get(|| async { Redirect::temporary("/land") }))
+                .route("/land", get(seen)),
+        )
+        .await;
+        let transport = HttpClientTransport::new();
+        for (path, kept) in [("away", false), ("here", true)] {
+            let mut prov = provider_at(format!("http://{origin}/{path}"));
+            prov.headers = Some(HashMap::from([
+                (
+                    "Authorization".to_string(),
+                    "Bearer secret-token".to_string(),
+                ),
+                ("Cookie".to_string(), "session=secret".to_string()),
+                ("X-Other".to_string(), "1".to_string()),
+            ]));
+            let out = transport
+                .call_tool("t.get", HashMap::new(), &prov)
+                .await
+                .unwrap();
+            assert_eq!(
+                out,
+                json!({"authorization": kept, "cookie": kept, "x-other": true}),
+                "{path}"
+            );
+        }
+    }
+
+    /// An upload whose tool also takes header arguments (Microsoft Graph's `If-Match` for a
+    /// conditional replace) sends both: the file as the body and the argument as a header.
+    #[tokio::test]
+    async fn an_upload_with_a_header_argument_sends_both() {
+        use crate::transfer::{Upload, UploadSpec};
+        struct OneFile;
+        #[async_trait]
+        impl CallerFiles for OneFile {
+            async fn open_upload(&self, _spec: &UploadSpec) -> Result<Upload> {
+                let chunk: std::io::Result<Bytes> = Ok(Bytes::from_static(b"new content"));
+                Ok(Upload {
+                    length: 11,
+                    stream: Box::pin(futures::stream::iter([chunk])),
+                })
+            }
+        }
+        let echo = |headers: axum::http::HeaderMap, body: axum::body::Bytes| async move {
+            Json(json!({
+                "body": String::from_utf8_lossy(&body),
+                "if-match": headers.get("if-match").and_then(|v| v.to_str().ok()),
+            }))
+        };
+        let addr = serve(Router::new().route("/items/:id/content", axum::routing::put(echo))).await;
+        let mut prov = provider_at(format!("http://{addr}/items/{{id}}/content"));
+        prov.http_method = "PUT".into();
+        prov.body_field = Some("body".into());
+        prov.body_type = Some("file".into());
+        prov.header_fields = Some(vec!["If-Match".into()]);
+        let args = args(&[
+            ("id", json!("42")),
+            ("If-Match", json!("\"etag-1\"")),
+            ("body", json!({"file": "report.docx"})),
+        ]);
+        let out = HttpClientTransport::new()
+            .call_tool_files("t.replace", args, &prov, &OneFile)
+            .await
+            .unwrap();
+        let CallOutput::Json(v) = out else {
+            panic!("expected JSON")
+        };
+        assert_eq!(v, json!({"body": "new content", "if-match": "\"etag-1\""}));
+    }
+
     /// A request without a body cannot carry an upload: the call fails instead of dropping the file.
     #[tokio::test]
     async fn an_upload_on_a_method_without_a_body_is_an_error() {

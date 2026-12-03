@@ -56,6 +56,7 @@ exit status is 2 when any item failed:
 
 - **"Nothing was sent":** the arguments don't fit the tool. Fix them from `schema`. A secret that isn't set is
   for the user to set.
+- **"Not signed in":** ask the user to run the `auth login` command the error names.
 - **The API said no:** the error has its status and answer. When rate-limited, wait as long as it says.
   `{{BIN_NAME}} log recent --failed` lists recent failures.
 - **A size limit** (`max_upload_mb`, `max_download_mb`): tell the user; don't change it unless asked.

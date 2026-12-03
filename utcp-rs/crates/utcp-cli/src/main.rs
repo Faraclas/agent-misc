@@ -471,6 +471,12 @@ enum Commands {
         #[command(subcommand)]
         action: MediaAction,
     },
+    /// Sign in with OAuth 2.0 for the profiles in `oauth.toml` (one per variable a manual reads, such
+    /// as MSGRAPH_TOKEN); calls then get a current access token, refreshed automatically
+    Auth {
+        #[command(subcommand)]
+        action: AuthAction,
+    },
     /// Check daemon status, config paths, index freshness, staged manuals, credentials (and where each
     /// comes from), the `[secrets]` command, the `.env` file, `settings.toml`, media spool, and IDE skills
     Doctor {
@@ -588,6 +594,45 @@ enum MediaAction {
     Status,
     /// Delete all spooled media files immediately
     Clear,
+}
+
+#[derive(Subcommand, Debug)]
+enum AuthAction {
+    /// Sign in for a profile and save its tokens (encrypted; the key is in the OS keyring or the
+    /// `key_file`). Opens the sign-in page in a browser, or with --device-code prints a code to
+    /// enter on any device
+    Login {
+        /// Profile name in oauth.toml (the variable it provides)
+        name: String,
+        /// Sign in with a device code instead of a browser on this machine
+        #[arg(long, conflicts_with = "browser")]
+        device_code: bool,
+        /// Sign in in the browser even when the profile's `flow` is device-code
+        #[arg(long)]
+        browser: bool,
+        /// Print the sign-in address instead of opening a browser
+        #[arg(long)]
+        no_browser: bool,
+    },
+    /// Show each profile's sign-in: expiry, refresh token, granted scopes (never a token)
+    Status {
+        /// Only this profile
+        name: Option<String>,
+        /// Output JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Refresh a profile's access token now (calls refresh it on their own when it is about to
+    /// expire)
+    Refresh {
+        /// Profile name in oauth.toml
+        name: String,
+    },
+    /// Delete a profile's saved tokens. The sign-in at the provider is not revoked
+    Logout {
+        /// Profile name in oauth.toml
+        name: String,
+    },
 }
 
 /// `run_cli` is one large `match`, and unoptimized builds give it a frame larger than the 1 MB main
@@ -1848,6 +1893,8 @@ fn run_cli() -> Result<()> {
             LogAction::Stats { json } => print_activity_stats(&paths, json),
         },
 
+        Commands::Auth { action } => run_auth(&paths, action),
+
         Commands::Media { action } => match action {
             MediaAction::Status => {
                 let st = inspect_media_spool(&paths);
@@ -2012,6 +2059,25 @@ fn run_cli() -> Result<()> {
                     "not created"
                 }
             );
+            match &report.oauth {
+                None => {
+                    println!("OAuth Profiles    : none (optional: utcp auth, see operating.md)")
+                }
+                Some(o) => match &o.error {
+                    Some(error) => println!("OAuth Profiles    : NOT USED: {error}"),
+                    None => {
+                        let signed_in = o.profiles.iter().filter(|p| p.signed_in).count();
+                        println!(
+                            "OAuth Profiles    : {} in {}, {signed_in} signed in (utcp auth status)",
+                            o.profiles.len(),
+                            o.config_file
+                        );
+                        if let Some(store) = &o.key_store {
+                            println!("OAuth Token Key   : {store}");
+                        }
+                    }
+                },
+            }
 
             if !report.credentials.is_empty() {
                 if d_info.is_some() {
@@ -2183,6 +2249,12 @@ fn credential_lines(
                     paint("SET", GREEN, color),
                     var,
                     parts.join("; ")
+                )
+            } else if source.as_deref() == Some(utcp_core::catalog::SOURCE_OAUTH) {
+                let profile = via.unwrap_or_else(|| var.clone());
+                format!(
+                    "  [MISSING] {:<24} (OAuth profile, not signed in: utcp auth login {profile}; {})",
+                    var, manuals
                 )
             } else {
                 format!("  [MISSING] {:<24} ({})", var, manuals)
@@ -2700,6 +2772,109 @@ fn build_tokio_runtime() -> Result<tokio::runtime::Runtime> {
         .enable_all()
         .build()
         .context("Failed to initialize Tokio runtime")
+}
+
+/// `utcp auth`: runs in this process (a sign-in needs this terminal and browser). The daemon sees a
+/// new sign-in, refresh or logout by the token file changing.
+fn run_auth(paths: &UtcpPaths, action: AuthAction) -> Result<()> {
+    use utcp_core::oauth;
+    let rt = build_tokio_runtime()?;
+    let when = |s: &oauth::SignIn| match (&s.expires_at, s.expires_in_secs) {
+        (Some(at), Some(secs)) if secs >= 0 => format!("expires {at} (in {} min)", secs / 60),
+        (Some(at), _) => format!("expired {at}"),
+        _ => "no expiry given".to_string(),
+    };
+    let renewal = |s: &oauth::SignIn| {
+        if s.refresh_token {
+            "renewed automatically"
+        } else {
+            "no refresh token: sign in again when it expires (Microsoft Entra: add offline_access)"
+        }
+    };
+    match action {
+        AuthAction::Login {
+            name,
+            device_code,
+            browser,
+            no_browser,
+        } => {
+            let flow = if device_code {
+                Some(oauth::config::Flow::DeviceCode)
+            } else if browser {
+                Some(oauth::config::Flow::Browser)
+            } else {
+                None
+            };
+            let open = move |url: &str| {
+                if no_browser {
+                    eprintln!("Open this address in a browser on this machine to sign in:\n{url}");
+                } else {
+                    eprintln!("Opening the sign-in page in your browser. If it doesn't open, go to:\n{url}");
+                    oauth::flow::open_browser(url);
+                }
+                eprintln!("Waiting for the sign-in to finish (Ctrl+C to cancel)...");
+            };
+            let say = |message: &str| {
+                eprintln!("{message}");
+                eprintln!("Waiting for the sign-in to finish (Ctrl+C to cancel)...");
+            };
+            let signed =
+                block_on_interruptible(&rt, oauth::login(paths, &name, flow, &open, &say))??;
+            println!(
+                "Signed in {name}: access token {}, {}.",
+                when(&signed),
+                renewal(&signed)
+            );
+            if let Some(scope) = &signed.scope {
+                println!("Granted scopes: {scope}");
+            }
+            Ok(())
+        }
+        AuthAction::Status { name, json } => {
+            let status = rt.block_on(oauth::status(paths, name.as_deref()))?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&status)?);
+                return Ok(());
+            }
+            println!("Profiles  : {}", status.config_file);
+            println!("Token key : {}", status.key_store);
+            println!("Tokens    : {}", status.token_folder);
+            for p in &status.profiles {
+                let state = if p.signed_in {
+                    format!(
+                        "signed in, access token {}, {}",
+                        when(&p.sign_in),
+                        renewal(&p.sign_in)
+                    )
+                } else {
+                    "not signed in".to_string()
+                };
+                println!("\n{}: {state}", p.name);
+                if let Some(scope) = &p.sign_in.scope {
+                    println!("  scopes : {scope}");
+                }
+                if let Some(problem) = &p.problem {
+                    println!("  problem: {problem}");
+                }
+            }
+            Ok(())
+        }
+        AuthAction::Refresh { name } => {
+            let signed = block_on_interruptible(&rt, oauth::refresh_now(paths, &name))??;
+            println!("Refreshed {name}: access token {}.", when(&signed));
+            Ok(())
+        }
+        AuthAction::Logout { name } => {
+            if rt.block_on(oauth::logout(paths, &name))? {
+                println!(
+                    "Deleted {name}'s saved tokens. Calls that need it fail until `utcp auth login {name}`."
+                );
+            } else {
+                println!("{name} was not signed in.");
+            }
+            Ok(())
+        }
+    }
 }
 
 /// Send a server-management command to the daemon. Without a daemon there is nothing to manage:

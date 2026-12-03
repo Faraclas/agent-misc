@@ -389,8 +389,9 @@ fn load_in_memory_catalog(
 }
 
 /// The daemon's required credentials (active and staged manuals), with where each value came from.
-fn daemon_credentials(catalog: &InMemoryCatalog) -> Vec<CredentialStatus> {
+fn daemon_credentials(catalog: &InMemoryCatalog, paths: &UtcpPaths) -> Vec<CredentialStatus> {
     let mut credentials = Vec::new();
+    let oauth_profiles = crate::oauth::profile_names(paths);
     let all = catalog
         .index
         .manuals
@@ -413,14 +414,16 @@ fn daemon_credentials(catalog: &InMemoryCatalog) -> Vec<CredentialStatus> {
                 }
                 .to_string()
             });
-            credentials.push(CredentialStatus {
+            let mut status = CredentialStatus {
                 manual: m.name.clone(),
                 env_var: req_var.clone(),
                 is_set: resolved.is_some(),
                 resolved_via: resolved.map(|(_, via)| via),
                 source,
                 staged,
-            });
+            };
+            crate::catalog::apply_oauth_profile(&mut status, paths, &oauth_profiles);
+            credentials.push(status);
         }
     }
     credentials
@@ -473,7 +476,7 @@ fn startup_warnings(paths: &UtcpPaths, catalog: &InMemoryCatalog) -> Vec<String>
     {
         warnings.push(format!("secrets command `{command}` failed: {error}"));
     }
-    let missing: Vec<String> = daemon_credentials(catalog)
+    let missing: Vec<String> = daemon_credentials(catalog, paths)
         .into_iter()
         .filter(|c| !c.is_set)
         .map(|c| format!("{} ({})", c.env_var, c.manual))
@@ -686,7 +689,7 @@ impl DaemonServerState {
             IpcCommand::Status => {
                 self.refresh_env_if_modified().await;
                 let guard = self.catalog.read().await;
-                let credentials = daemon_credentials(&guard);
+                let credentials = daemon_credentials(&guard, &self.paths);
                 IpcResponse::Ok {
                     data: IpcPayload::DaemonStatus(Box::new(DaemonStatusInfo {
                         pid: std::process::id(),
@@ -875,6 +878,7 @@ impl DaemonServerState {
                 let outcome = match resolved {
                     Ok((manual, mname, tname, env_map)) => {
                         if dry_run {
+                            let env_map = crate::oauth::mark_signed_in(&self.paths, &env_map);
                             dry_run_tool_from_manual(&manual, &mname, &tname, &args, &env_map).map(
                                 |(request, note)| {
                                     AnswerShape {
