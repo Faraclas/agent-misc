@@ -2079,6 +2079,20 @@ async fn an_oauth_sign_in_supplies_the_manuals_token_everywhere() {
     assert!(out.contains("Refreshed DYN_API_API_KEY"), "{out}");
     assert_eq!(call_auth(&env), "Bearer access-2");
 
+    // A spec behind the same sign-in: `register -H` sends the profile's token for the download.
+    let private_url = spawn_bearer_only_spec().await;
+    run_ok(
+        &env,
+        &[
+            "register",
+            "private_api",
+            &private_url,
+            "-H",
+            "Authorization: Bearer ${DYN_API_API_KEY}",
+        ],
+    );
+    assert!(run_ok(&env, &["list", "private_api"]).contains("get_x"));
+
     let out = run_ok(&env, &["auth", "logout", "DYN_API_API_KEY"]);
     assert!(
         out.contains("Deleted DYN_API_API_KEY's saved tokens"),
@@ -2088,10 +2102,46 @@ async fn an_oauth_sign_in_supplies_the_manuals_token_everywhere() {
     assert!(err.contains("not signed in"), "{err}");
     let out = run_ok(&env, &["auth", "logout", "DYN_API_API_KEY"]);
     assert!(out.contains("was not signed in"), "{out}");
+    // Re-reading that spec now needs a sign-in, and the error says which.
+    let err = run_err(&env, &["refresh", "private_api"]);
+    assert!(err.contains("utcp auth login DYN_API_API_KEY"), "{err}");
 
     let err = run_err(&env, &["auth", "login", "NO_SUCH_PROFILE"]);
     assert!(err.contains("no profile NO_SUCH_PROFILE"), "{err}");
     run_ok(&env, &["daemon", "stop"]);
+}
+
+/// An OpenAPI spec that answers only with a bearer token from [`spawn_mock_idp`] (`access-<n>`).
+async fn spawn_bearer_only_spec() -> String {
+    use axum::response::IntoResponse;
+    let spec = |headers: HeaderMap| async move {
+        let auth = headers
+            .get("authorization")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        if !auth.starts_with("Bearer access-") {
+            return axum::http::StatusCode::UNAUTHORIZED.into_response();
+        }
+        Json(json!({
+            "openapi": "3.0.3",
+            "info": {"title": "Private", "version": "1"},
+            "servers": [{"url": "http://127.0.0.1:9"}],
+            "paths": {"/x": {"get": {
+                "operationId": "get_x",
+                "summary": "Get x.",
+                "responses": {"200": {"description": "x"}}
+            }}}
+        }))
+        .into_response()
+    };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, Router::new().route("/openapi.json", get(spec)))
+            .await
+            .unwrap()
+    });
+    format!("http://{addr}/openapi.json")
 }
 
 /// `node` from `PATH`, linked into `<tmp>/My Tools (x86)/` (no parentheses on Unix, where the command

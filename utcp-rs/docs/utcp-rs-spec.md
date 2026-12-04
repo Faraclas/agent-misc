@@ -527,6 +527,9 @@ redirect-URI documentation, RFC 8252 and RFC 9700.
   - A call never prompts: no sign-in, a changed profile (binding), an expired token without a refresh token, or
     `invalid_grant` each fail the call with `Run \`utcp auth login <NAME>\``. An unusable `oauth.toml` disables
     OAuth (calls fall back to the other sources), and an unset placeholder's error then says why.
+  - The same tokens fill `${VAR}` when utcp reads a source: the `-H` headers of a spec download (`register`,
+    `import`, `refresh`) and the provider of an MCP server asked for its tools (`import-mcp`, `refresh`), through
+    `with_oauth_tokens`. A profile that isn't signed in fails the read with the same message.
 - **Reports without the key:** `doctor` and the daemon's credentials show a profile's variable as set when its
   token file exists, from `OAuth sign-in` (naming the value it replaces), and `--dry-run` shows it as
   `***REDACTED:VAR***`; neither reads the keyring. `utcp auth status` decrypts to show expiry, refresh token and

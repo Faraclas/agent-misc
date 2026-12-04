@@ -350,6 +350,9 @@ utcp auth logout MSGRAPH_TOKEN               # delete the saved tokens
 
 - **Calls never prompt.** Without a usable sign-in a call fails and names the `utcp auth login` command to run. The
   daemon notices a sign-in, refresh or logout by the token file changing: no restart.
+- **Reading a source uses the sign-in too:** `register` and `refresh` download a spec with the profile's token
+  when `-H` names it (`-H 'Authorization: Bearer ${MSGRAPH_TOKEN}'`), and `import-mcp` / `refresh` ask an MCP
+  server for its tools with it. So a server or spec behind an OAuth sign-in is registered after `auth login`.
 - **A profile wins** over a value of the same name from the secrets command, your shell or `.env`; `utcp doctor`
   shows the variable as `from OAuth sign-in` and names the value it replaces.
 - **A changed profile needs a new sign-in.** When its issuer, endpoints, client or scopes change, utcp stops using

@@ -816,24 +816,40 @@ fn sanitize_tool_name(raw: &str) -> String {
     }
 }
 
-/// Resolves `${VAR}` placeholders in spec-fetch headers (shell env, `~/.config/environment.d`, the
-/// utcp `.env` and the secrets command). Returns the resolved headers and the placeholder names that
-/// stayed unset.
-fn resolve_fetch_headers(
+/// Resolves `${VAR}` placeholders in spec-fetch headers (OAuth profiles, shell env,
+/// `~/.config/environment.d`, the utcp `.env` and the secrets command). Returns the resolved headers
+/// and the placeholder names that stayed unset.
+async fn resolve_fetch_headers(
     paths: &UtcpPaths,
     manual_name: &str,
     headers: &BTreeMap<String, String>,
-) -> (BTreeMap<String, String>, BTreeSet<String>) {
+) -> Result<(BTreeMap<String, String>, BTreeSet<String>)> {
     if !headers.values().any(|v| v.contains("${")) {
-        return (headers.clone(), BTreeSet::new());
+        return Ok((headers.clone(), BTreeSet::new()));
     }
     let mut value = serde_json::to_value(headers).unwrap_or_default();
     let env_map = load_env_map_for(paths, Some(&placeholder_candidates(manual_name, &value)));
+    let env_map = with_oauth_tokens(paths, manual_name, &value, env_map).await?;
     interpolate_provider_vars(&mut value, manual_name, &env_map, false);
     let mut unresolved = BTreeSet::new();
     collect_placeholders(&value, &mut unresolved);
     let resolved = serde_json::from_value(value).unwrap_or_else(|_| headers.clone());
-    (resolved, unresolved)
+    Ok((resolved, unresolved))
+}
+
+/// `env_map` plus the access tokens of the OAuth profiles that `value`'s placeholders name, as a call
+/// gets them, so reading a spec or an MCP server's tools works with a signed-in profile too. A profile
+/// that isn't signed in is an error naming the `utcp auth login` to run.
+async fn with_oauth_tokens(
+    paths: &UtcpPaths,
+    manual_name: &str,
+    value: &Value,
+    mut env_map: HashMap<String, String>,
+) -> Result<HashMap<String, String>> {
+    let mut placeholders = BTreeSet::new();
+    collect_placeholders(value, &mut placeholders);
+    env_map.extend(crate::oauth::tokens_for_call(paths, manual_name, &placeholders).await?);
+    Ok(env_map)
 }
 
 /// Suffix for a failed fetch or discovery that names unset `${VAR}` placeholders (empty if none).
@@ -879,7 +895,7 @@ pub async fn fetch_source_bytes(
 ) -> Result<(Vec<u8>, String)> {
     if source.starts_with("http://") || source.starts_with("https://") {
         validate_url_security(source, false)?;
-        let (headers, unresolved) = resolve_fetch_headers(paths, manual_name, headers);
+        let (headers, unresolved) = resolve_fetch_headers(paths, manual_name, headers).await?;
         let note = unset_placeholders_note(paths, &unresolved);
         let client = build_secure_http_client();
         let mut req = client.get(source);
@@ -1573,7 +1589,7 @@ async fn discover_mcp_manual(
     source_label: &str,
 ) -> Result<CachedUtcpManual> {
     use crate::providers::mcp::McpProvider;
-    // Discovery runs against a copy with `${VAR}` placeholders resolved (from the shell,
+    // Discovery runs against a copy with `${VAR}` placeholders resolved (OAuth profiles, the shell,
     // `~/.config/environment.d`, the utcp `.env` and the secrets command); the saved manual keeps
     // the placeholders.
     let mut resolved_json = serde_json::to_value(mcp_prov)?;
@@ -1581,6 +1597,7 @@ async fn discover_mcp_manual(
         paths,
         Some(&placeholder_candidates(manual_name, &resolved_json)),
     );
+    let env_map = with_oauth_tokens(paths, manual_name, &resolved_json, env_map).await?;
     interpolate_provider_vars(&mut resolved_json, manual_name, &env_map, false);
     let mut unresolved = BTreeSet::new();
     collect_placeholders(&resolved_json, &mut unresolved);
