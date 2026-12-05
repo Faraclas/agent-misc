@@ -222,6 +222,23 @@ pub struct ImportSummary {
     pub tool_count: usize,
     pub protocols: Vec<String>,
     pub required_env_vars: Vec<String>,
+    /// For a manual of an MCP server: the protocol era its provider saves (`"2026-07-28"`,
+    /// `"legacy"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp_protocol: Option<String>,
+    /// What the caller should know about the import (tools left out and why).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
+}
+
+/// The MCP protocol era a manual's MCP provider saves, when it has one.
+pub fn mcp_protocol_of(tools: &[CachedToolEntry]) -> Option<String> {
+    tools.iter().find_map(|t| {
+        (t.provider.get("provider_type").and_then(Value::as_str) == Some("mcp"))
+            .then(|| t.provider.get("protocol").and_then(Value::as_str))
+            .flatten()
+            .map(str::to_string)
+    })
 }
 
 /// One `utcp batch` item. Unknown keys are refused, so a misspelled `fields` or `where` can't be
@@ -1274,6 +1291,8 @@ pub async fn import_manual_to_file(
         tool_count: manual.meta.tool_count,
         protocols: manual.meta.protocols,
         required_env_vars: manual.meta.required_env_vars,
+        mcp_protocol: mcp_protocol_of(&manual.tools),
+        warnings: Vec::new(),
     })
 }
 
@@ -1366,7 +1385,7 @@ pub fn infer_mcp_manual_name(command: Option<&str>, args: &[String], url: Option
     }
 }
 
-/// How long `import-mcp` waits for a server to answer `initialize` + `tools/list`.
+/// How long `import-mcp` waits for a server to answer the protocol probe and `tools/list`.
 /// Generous because `npx`/`uvx` may download the server package on first run.
 pub const MCP_DISCOVERY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
@@ -1374,16 +1393,16 @@ pub const MCP_DISCOVERY_TIMEOUT: std::time::Duration = std::time::Duration::from
 async fn discover_mcp_tools(
     provider: &crate::providers::mcp::McpProvider,
     timeout: std::time::Duration,
-) -> Result<Vec<crate::tools::Tool>> {
+) -> Result<crate::providers::mcp::McpDiscovery> {
     use crate::transports::ClientTransport;
     let transport = crate::transports::mcp::McpTransport::new();
-    let outcome = tokio::time::timeout(timeout, transport.register_tool_provider(provider)).await;
+    let outcome = tokio::time::timeout(timeout, transport.discover(provider)).await;
     let _ = transport.deregister_tool_provider(provider).await;
     match outcome {
         Ok(result) => result,
         Err(_) => Err(anyhow!(
-            "MCP server did not answer initialize + tools/list within {}s (is it an MCP server? \
-             does it need a token or a first-run download?)",
+            "MCP server did not answer the protocol probe + tools/list within {}s (is it an MCP \
+             server? does it need a token or a first-run download?)",
             timeout.as_secs_f32()
         )),
     }
@@ -1393,7 +1412,7 @@ async fn discover_mcp_tools(
 async fn discover_mcp_tools(
     _provider: &crate::providers::mcp::McpProvider,
     _timeout: std::time::Duration,
-) -> Result<Vec<crate::tools::Tool>> {
+) -> Result<crate::providers::mcp::McpDiscovery> {
     Err(anyhow!(
         "this utcp was built without MCP support (cargo feature `mcp`)"
     ))
@@ -1529,9 +1548,12 @@ pub async fn import_mcp_manual(
                     .collect(),
             )
         },
+        // Found by discovery.
+        protocol: None,
     };
 
-    let manual = discover_mcp_manual(paths, manual_name, &mcp_prov, &source_label).await?;
+    let (manual, warnings) =
+        discover_mcp_manual(paths, manual_name, &mcp_prov, &source_label).await?;
     let sha256 = manual.meta.sha256.clone();
     let doubled_vars = manual.meta.required_env_vars.clone();
 
@@ -1577,17 +1599,21 @@ pub async fn import_mcp_manual(
         tool_count: manual.meta.tool_count,
         protocols: vec!["mcp".to_string()],
         required_env_vars: doubled_vars,
+        mcp_protocol: mcp_protocol_of(&manual.tools),
+        warnings,
     })
 }
 
-/// Ask the MCP server `mcp_prov` for its tools (`initialize` + `tools/list`) and build the manual.
-/// The provider keeps its `${VAR}` placeholders in the manual; discovery uses resolved values.
+/// Ask the MCP server `mcp_prov` which protocol era it speaks and for its tools, and build the
+/// manual; the provider saves the era as `protocol`. Also returns discovery's warnings (tools
+/// left out). The provider keeps its `${VAR}` placeholders in the manual; discovery uses
+/// resolved values.
 async fn discover_mcp_manual(
     paths: &UtcpPaths,
     manual_name: &str,
     mcp_prov: &crate::providers::mcp::McpProvider,
     source_label: &str,
-) -> Result<CachedUtcpManual> {
+) -> Result<(CachedUtcpManual, Vec<String>)> {
     use crate::providers::mcp::McpProvider;
     // Discovery runs against a copy with `${VAR}` placeholders resolved (OAuth profiles, the shell,
     // `~/.config/environment.d`, the utcp `.env` and the secrets command); the saved manual keeps
@@ -1603,8 +1629,8 @@ async fn discover_mcp_manual(
     collect_placeholders(&resolved_json, &mut unresolved);
     let discovery_prov: McpProvider = serde_json::from_value(resolved_json)?;
 
-    let discovered = match discover_mcp_tools(&discovery_prov, MCP_DISCOVERY_TIMEOUT).await {
-        Ok(tools) => tools,
+    let discovery = match discover_mcp_tools(&discovery_prov, MCP_DISCOVERY_TIMEOUT).await {
+        Ok(found) => found,
         Err(e) if !unresolved.is_empty() => {
             return Err(anyhow!(
                 "{:#}{}",
@@ -1614,8 +1640,11 @@ async fn discover_mcp_manual(
         }
         Err(e) => return Err(e),
     };
+    let discovered = discovery.tools;
 
-    let provider_json = serde_json::to_value(mcp_prov)?;
+    let mut saved_prov = mcp_prov.clone();
+    saved_prov.protocol = Some(discovery.protocol);
+    let provider_json = serde_json::to_value(&saved_prov)?;
     let call_template = with_call_template_type(&provider_json);
     let mut env_placeholders = BTreeSet::new();
     collect_placeholders(&provider_json, &mut env_placeholders);
@@ -1650,25 +1679,28 @@ async fn discover_mcp_manual(
     let fetched_at = Utc::now().to_rfc3339();
     let doubled_vars = format_preferred_env_vars(manual_name, &env_placeholders);
 
-    Ok(CachedUtcpManual {
-        manual_version: "1.0.0".to_string(),
-        utcp_version: "1.0.0".to_string(),
-        info: ManualInfo {
-            title: format!("{} (MCP Bridge Manual)", manual_name),
-            version: "1.0.0".to_string(),
-            description: Some(format!("Discovered via MCP from {}", source_label)),
+    Ok((
+        CachedUtcpManual {
+            manual_version: "1.0.0".to_string(),
+            utcp_version: "1.0.0".to_string(),
+            info: ManualInfo {
+                title: format!("{} (MCP Bridge Manual)", manual_name),
+                version: "1.0.0".to_string(),
+                description: Some(format!("Discovered via MCP from {}", source_label)),
+            },
+            meta: CachedManualMeta {
+                manual_name: manual_name.to_string(),
+                source_url: source_label.to_string(),
+                sha256,
+                fetched_at,
+                tool_count: tools.len(),
+                protocols: vec!["mcp".to_string()],
+                required_env_vars: doubled_vars,
+            },
+            tools,
         },
-        meta: CachedManualMeta {
-            manual_name: manual_name.to_string(),
-            source_url: source_label.to_string(),
-            sha256,
-            fetched_at,
-            tool_count: tools.len(),
-            protocols: vec!["mcp".to_string()],
-            required_env_vars: doubled_vars,
-        },
-        tools,
-    })
+        discovery.warnings,
+    ))
 }
 
 /// The MCP server an `import-mcp` manual was discovered from, recovered from its saved copy
@@ -1754,6 +1786,8 @@ pub async fn register_manual(
         tool_count: manual.meta.tool_count,
         protocols: manual.meta.protocols,
         required_env_vars: manual.meta.required_env_vars,
+        mcp_protocol: mcp_protocol_of(&manual.tools),
+        warnings: Vec::new(),
     })
 }
 
@@ -1886,6 +1920,8 @@ pub fn reregister_manual(paths: &UtcpPaths, name: &str) -> Result<ImportSummary>
         tool_count: manual.tools.len(),
         protocols: manual.meta.protocols,
         required_env_vars: manual.meta.required_env_vars,
+        mcp_protocol: mcp_protocol_of(&manual.tools),
+        warnings: Vec::new(),
     })
 }
 
@@ -2087,12 +2123,14 @@ pub async fn refresh_manuals(paths: &UtcpPaths, names: &[String]) -> Result<Vec<
             .ok()
             .and_then(|b| serde_json::from_slice::<CachedUtcpManual>(&b).ok());
         let mcp_import = saved.as_ref().and_then(|m| saved_mcp_import(m, &name));
+        let mut warnings = Vec::new();
         let (manual, resolved_source) = match (mcp_import, saved) {
             (Some(prov), Some(saved)) => {
                 let source = saved.meta.source_url;
-                let manual = discover_mcp_manual(paths, &name, &prov?, &source)
+                let (manual, found) = discover_mcp_manual(paths, &name, &prov?, &source)
                     .await
                     .with_context(|| format!("refreshing '{}'", name))?;
+                warnings = found;
                 (manual, source)
             }
             _ => {
@@ -2123,6 +2161,8 @@ pub async fn refresh_manuals(paths: &UtcpPaths, names: &[String]) -> Result<Vec<
             tool_count: manual.meta.tool_count,
             protocols: manual.meta.protocols,
             required_env_vars: manual.meta.required_env_vars,
+            mcp_protocol: mcp_protocol_of(&manual.tools),
+            warnings,
         });
     }
 
@@ -2541,9 +2581,17 @@ pub async fn execute_loaded_tool(
         .ok_or_else(|| anyhow!("Communication protocol '{}' is not enabled", proto_key))?;
 
     let call_name = format!("{}.{}", provider.name(), entry.name);
-    let output = transport
-        .call_tool_files(&call_name, args, provider.as_ref(), files)
-        .await?;
+    let (output, transport_notes) = crate::call_context::with_tool(
+        crate::call_context::ToolCall::new(entry.inputs.clone()),
+        transport.call_tool_files(&call_name, args, provider.as_ref(), files),
+    )
+    .await;
+    let output = output?;
+    let note = match (note, transport_notes.is_empty()) {
+        (note, true) => note,
+        (None, false) => Some(transport_notes.join("; ")),
+        (Some(n), false) => Some(format!("{n}; {}", transport_notes.join("; "))),
+    };
     let output = match output {
         crate::transfer::CallOutput::Json(mut value) => {
             crate::media::intercept_inline_media(&mut value, paths);
@@ -5397,6 +5445,7 @@ mod mcp_import_tests {
             command: Some(command.to_string()),
             args: Some(args),
             env_vars: None,
+            protocol: None,
         }
     }
 

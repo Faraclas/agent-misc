@@ -2,6 +2,7 @@ pub mod activity;
 pub mod answer_list;
 pub mod arguments;
 pub mod auth;
+pub mod call_context;
 pub mod call_templates;
 pub mod caller;
 pub mod catalog;

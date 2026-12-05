@@ -1795,6 +1795,89 @@ fn mock_mcp_script() -> String {
     fixture_path("mock_mcp_server.cjs")
 }
 
+/// 0.4.0: `import-mcp` finds out which MCP protocol era a server speaks and saves it in the
+/// manual (`protocol`); calls then speak it, in Direct Mode and through the daemon, and name the
+/// calling agent to the server (`clientInfo`). A server of the older protocols is saved as
+/// `legacy` and still works.
+#[test]
+fn import_mcp_saves_the_protocol_era_and_calls_speak_it() {
+    let env = IsolatedEnv::new();
+    let script = mock_mcp_script();
+    let saved_protocol = |name: &str| -> Value {
+        let path = env
+            .tmp
+            .path()
+            .join(format!("cache/manuals/{name}.utcp.json"));
+        let manual: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        manual["tools"][0]["provider"]["protocol"].clone()
+    };
+
+    let out = run_ok(
+        &env,
+        &[
+            "import-mcp",
+            "modern",
+            "--command",
+            "node",
+            "--arg",
+            &script,
+            "--arg",
+            "--modern",
+            "--register",
+        ],
+    );
+    assert!(out.contains("Protocols : mcp (2026-07-28)"), "{out}");
+    assert_eq!(saved_protocol("modern"), "2026-07-28");
+
+    let out = run_ok(
+        &env,
+        &[
+            "import-mcp",
+            "old",
+            "--command",
+            "node",
+            "--arg",
+            &script,
+            "--register",
+        ],
+    );
+    assert!(out.contains("Protocols : mcp (legacy)"), "{out}");
+    assert_eq!(saved_protocol("old"), "legacy");
+
+    let who = |direct: bool| -> Value {
+        let mut c = env.cmd();
+        if direct {
+            c.arg("--direct");
+        }
+        let out = c
+            .env("UTCP_CALLER", "zed")
+            .args(["call", "modern.whoami", "{}"])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+    assert_eq!(who(true)["clientInfo"]["name"], "utcp (Zed)");
+    let echo = run_ok(&env, &["--direct", "call", "old.echo", r#"{"tag":2}"#]);
+    assert_eq!(serde_json::from_str::<Value>(&echo).unwrap()["tag"], 2);
+
+    run_ok(&env, &["daemon", "start"]);
+    assert_eq!(who(false)["clientInfo"]["name"], "utcp (Zed)");
+    let echo = run_ok(&env, &["call", "old.echo", r#"{"tag":3}"#]);
+    assert_eq!(serde_json::from_str::<Value>(&echo).unwrap()["tag"], 3);
+    run_ok(&env, &["daemon", "stop"]);
+
+    let out = run_ok(&env, &["refresh", "modern"]);
+    assert!(
+        out.contains("Refreshed 'modern' (") && out.contains("MCP 2026-07-28"),
+        "{out}"
+    );
+}
+
 fn fixture_path(name: &str) -> String {
     std::env::var_os("UTCP_TEST_FIXTURES")
         .map(std::path::PathBuf::from)

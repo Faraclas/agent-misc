@@ -1349,7 +1349,8 @@ where
         IpcCommand::Call { .. } | IpcCommand::Batch { .. }
     ) {
         return crate::ipc_files::serve_call(reader, writer, |conn| async move {
-            state.handle_request(req, Some(conn)).await
+            let caller = req.caller.clone();
+            crate::call_context::with_caller(&caller, state.handle_request(req, Some(conn))).await
         })
         .await;
     }

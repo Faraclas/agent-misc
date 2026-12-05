@@ -1052,18 +1052,21 @@ fn run_cli() -> Result<()> {
             let rt = build_tokio_runtime()?;
             let outcome = block_on_interruptible(
                 &rt,
-                call_tool_direct(
-                    &paths,
-                    &target,
-                    args,
-                    dry_run,
-                    utcp_core::catalog::AnswerShape {
-                        filters: &filters,
-                        fields: fields_opt.as_deref(),
-                        note: None,
-                    },
-                    staged,
-                    out.as_ref(),
+                utcp_core::call_context::with_caller(
+                    &caller,
+                    call_tool_direct(
+                        &paths,
+                        &target,
+                        args,
+                        dry_run,
+                        utcp_core::catalog::AnswerShape {
+                            filters: &filters,
+                            fields: fields_opt.as_deref(),
+                            note: None,
+                        },
+                        staged,
+                        out.as_ref(),
+                    ),
                 ),
             )?;
             match outcome {
@@ -1191,7 +1194,10 @@ fn run_cli() -> Result<()> {
             let rt = build_tokio_runtime()?;
             let results = block_on_interruptible(
                 &rt,
-                batch_call_direct(&paths, items, concurrency, staged),
+                utcp_core::call_context::with_caller(
+                    &caller,
+                    batch_call_direct(&paths, items, concurrency, staged),
+                ),
             )??;
             let env_for_redaction = if results.iter().all(|r| r.ok) {
                 HashMap::new()
@@ -1537,7 +1543,7 @@ fn run_cli() -> Result<()> {
                 "Registered '{}' ({} tools, protocols: {}) -> {}",
                 summary.manual_name,
                 summary.tool_count,
-                summary.protocols.join(","),
+                protocols_text(&summary, ","),
                 summary.output_path
             );
             if !summary.required_env_vars.is_empty() {
@@ -1579,7 +1585,7 @@ fn run_cli() -> Result<()> {
                 "Staged '{}' ({} tools, protocols: {}) -> {}",
                 summary.manual_name,
                 summary.tool_count,
-                summary.protocols.join(","),
+                protocols_text(&summary, ","),
                 summary.output_path
             );
             if let Some(info) = info {
@@ -1835,12 +1841,18 @@ fn run_cli() -> Result<()> {
             let summaries = block_on_interruptible(&rt, refresh_manuals(&paths, &names))??;
             notify_daemon_reload(&paths);
             for s in summaries {
+                let era = s
+                    .mcp_protocol
+                    .as_deref()
+                    .map(|p| format!(", MCP {p}"))
+                    .unwrap_or_default();
                 println!(
-                    "Refreshed '{}' ({} tools, sha256: {})",
+                    "Refreshed '{}' ({} tools{era}, sha256: {})",
                     s.manual_name,
                     s.tool_count,
                     &s.sha256[..12.min(s.sha256.len())]
                 );
+                print_import_warnings(&s);
             }
             Ok(())
         }
@@ -2181,13 +2193,34 @@ fn print_import_summary(summary: &utcp_core::catalog::ImportSummary) {
     println!("Manual    : {}", summary.manual_name);
     println!("Output    : {}", summary.output_path);
     println!("Source    : {}", summary.source_url);
-    println!("Protocols : {}", summary.protocols.join(", "));
+    println!("Protocols : {}", protocols_text(summary, ", "));
     println!("Tools     : {}", summary.tool_count);
     println!("SHA-256   : {}", summary.sha256);
     if summary.required_env_vars.is_empty() {
         println!("Secrets   : none required");
     } else {
         println!("Secrets   : {}", summary.required_env_vars.join(", "));
+    }
+    print_import_warnings(summary);
+}
+
+/// The manual's protocols; an MCP manual's with its protocol era: `mcp (2026-07-28)`.
+fn protocols_text(summary: &utcp_core::catalog::ImportSummary, sep: &str) -> String {
+    summary
+        .protocols
+        .iter()
+        .map(|p| match (p.as_str(), &summary.mcp_protocol) {
+            ("mcp", Some(era)) => format!("mcp ({era})"),
+            _ => p.clone(),
+        })
+        .collect::<Vec<_>>()
+        .join(sep)
+}
+
+/// What an import left out, one line each.
+fn print_import_warnings(summary: &utcp_core::catalog::ImportSummary) {
+    for warning in &summary.warnings {
+        println!("Left out  : {warning}");
     }
 }
 

@@ -334,6 +334,8 @@ pub async fn stage_manual(
         tool_count: manual.meta.tool_count,
         protocols: manual.meta.protocols,
         required_env_vars: manual.meta.required_env_vars,
+        mcp_protocol: crate::catalog::mcp_protocol_of(&manual.tools),
+        warnings: Vec::new(),
     })
 }
 

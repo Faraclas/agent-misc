@@ -154,6 +154,14 @@ agent loads, so agents know what an unclear name such as `context7` is for.
 
   Discovery waits up to 60 s, so a first `npx` or `uvx` run has time to download the package.
 
+  `import-mcp` also finds out which MCP protocol the server speaks and saves it in the manual: `Protocols : mcp
+  (2026-07-28)` for servers of the current protocol (version, client and capabilities in every request, no session),
+  `mcp (legacy)` for the older ones (2025-11-25 and earlier). Calls speak the saved one. When a server changes later,
+  calls still reach it and their answer says so; `utcp refresh <name>` saves the new protocol. Manuals imported before
+  0.4.0 have no protocol saved and keep using the older one until refreshed. Servers see the calling agent as
+  `utcp (Zed)`, `utcp (VS Code)` and so on (plain `utcp` from a terminal), and some show that name in the questions
+  they ask you.
+
   On Windows a bare name such as `npx` or `az` is looked up on `PATH` with the extensions in `PATHEXT`, as a shell
   does, so `npx` finds `npx.cmd`. If the manual sets its own `PATH` with `-e`, that `PATH` is searched. The same
   lookup applies to `cli` tools and to the secrets command.
@@ -702,6 +710,10 @@ example `npx -y @modelcontextprotocol/server-everything`) to see why.
    | `MCP server 'x' did not answer ... within 60s` | The local server is stuck or very slow. | `utcp daemon restart-server x`. |
    | `failed to start MCP server command 'x': program not found` | `x` is not on the `PATH` of the process that starts it (the daemon, or your shell with `--direct`). | Give the full path to `--command`, or put its folder on `PATH` and restart the daemon. Before 0.1.3, Windows also needed `npx.cmd` instead of `npx`. |
    | `MCP server 'x' was stopped on request` | Someone ran `stop-server` or `restart-server` during the call. | Call again. |
+   | `the MCP server of 'x' now speaks ...; Save it with: utcp refresh x` (with a call's answer) | The server changed protocol since the manual was saved; the call worked anyway. | `utcp refresh x`. |
+   | `the MCP server refused the request headers (Header mismatch ...)` | The tool's definition changed (an argument it expects in a header). | `utcp refresh <manual>`, then call again. |
+   | `the MCP server asks for input before it runs this tool (an approval)` | The server wants an approval this utcp can't answer yet. | Nothing was done. Tell the user; approvals come with a later 0.4.0 build. |
+   | `Left out  : tool 'x' left out: ...` (from `import-mcp` or `refresh`) | The server's definition of that tool breaks the MCP spec (an invalid `x-mcp-header`), so utcp can't call it correctly. | Tell the server's maintainers; the other tools work. |
    | `upload refused` or `download stopped` ... `only because of this limit` | The file is larger than `max_upload_mb` or `max_download_mb`, or the setting is `0` (turned off). Nothing was sent or kept. | Agents: tell the user. The user raises the setting in `settings.toml`, or comments it out for no limit (section 2). |
    | `cannot upload <path>` | The file named in `{"file": ...}` does not exist, is not a file, or `offset`/`length` go past its end. | Fix the path (relative paths are relative to the caller's folder). |
    | `<host> did not answer for 60 s` or `sent no data for 60 s in the middle of its answer` | The connection stalled. | Try again later. A request that changes something may have been carried out; check first. |

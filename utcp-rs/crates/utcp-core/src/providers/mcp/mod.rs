@@ -21,6 +21,21 @@ pub struct McpProvider {
     pub args: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub env_vars: Option<HashMap<String, String>>,
+    /// The MCP protocol era `import-mcp` / `refresh` found: a modern version (`"2026-07-28"`) or
+    /// `"legacy"`. Missing in manuals written before utcp 0.4.0, which then use the legacy
+    /// protocol as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protocol: Option<String>,
+}
+
+/// What `import-mcp` and `refresh` learn from an MCP server.
+#[derive(Debug)]
+pub struct McpDiscovery {
+    /// The protocol era it speaks, as the manual's provider `protocol` saves it.
+    pub protocol: String,
+    pub tools: Vec<crate::tools::Tool>,
+    /// Tools left out and why (an invalid `x-mcp-header`, which the spec says to reject).
+    pub warnings: Vec<String>,
 }
 
 impl Provider for McpProvider {
@@ -52,6 +67,7 @@ impl McpProvider {
             command: None,
             args: None,
             env_vars: None,
+            protocol: None,
         }
     }
 
@@ -74,6 +90,7 @@ impl McpProvider {
             command: Some(command),
             args,
             env_vars,
+            protocol: None,
         }
     }
 

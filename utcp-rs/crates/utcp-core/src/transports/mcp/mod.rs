@@ -12,12 +12,17 @@ use tokio::process::Command;
 use tokio::sync::{oneshot, Mutex};
 use tokio::task::JoinHandle;
 
+mod modern;
+#[cfg(test)]
+mod modern_tests;
 mod process_tree;
+pub use modern::{Era, LEGACY as LEGACY_PROTOCOL, MODERN_VERSIONS};
 pub use process_tree::wait_for_stopping_servers;
 use process_tree::ServerProcess;
 
 use crate::auth::AuthConfig;
 use crate::providers::base::Provider;
+pub use crate::providers::mcp::McpDiscovery;
 use crate::providers::mcp::McpProvider;
 use crate::security::validate_url_security;
 use crate::tools::Tool;
@@ -26,6 +31,80 @@ use crate::transports::{stream::StreamResult, ClientTransport, McpServerState, M
 /// How long one stdio MCP request may wait for its answer. Matches the HTTP client timeout and
 /// `catalog::MCP_DISCOVERY_TIMEOUT`, so a first-run `npx`/`uvx` download still fits.
 const STDIO_REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// How long the `server/discover` probe of a new stdio server waits before taking the server for
+/// a legacy one, which may not answer requests before `initialize` at all (the spec allows that).
+/// A modern server that was only slow to start is found later: `initialize` fails, and utcp
+/// probes again.
+const STDIO_PROBE_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// A JSON-RPC error object an MCP server answered with. Displays as `MCP error: <object>`.
+#[derive(Debug)]
+struct RpcError(Value);
+
+impl std::fmt::Display for RpcError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "MCP error: {}", self.0)
+    }
+}
+
+impl std::error::Error for RpcError {}
+
+/// The JSON-RPC error object behind `e`, when the server answered with one.
+fn rpc_error(e: &anyhow::Error) -> Option<&Value> {
+    e.downcast_ref::<RpcError>().map(|r| &r.0)
+}
+
+/// The JSON-RPC error behind `e` when it is one only modern servers send.
+fn modern_rpc_error(e: &anyhow::Error) -> Option<&Value> {
+    rpc_error(e).filter(|err| {
+        err.get("code")
+            .and_then(Value::as_i64)
+            .is_some_and(modern::is_modern_error_code)
+    })
+}
+
+/// The client capabilities a modern request declares. None yet: utcp answers no server requests
+/// (sampling, roots, elicitation) in this version.
+fn client_capabilities() -> Value {
+    serde_json::json!({})
+}
+
+/// How a modern HTTP request ended.
+enum ModernAnswer {
+    /// The server's JSON-RPC result.
+    Done(Value),
+    /// Not a modern answer: the spec says to fall back to the legacy protocol. Why, for errors.
+    LooksLegacy(String),
+}
+
+/// Tells the caller that a server speaks another era than its manual says (it was upgraded or
+/// downgraded). This transport keeps using the era it found; `refresh` saves it.
+fn era_changed_note(prov: &McpProvider, found: &Era) {
+    let found = match found {
+        Era::Legacy => "the legacy MCP protocol".to_string(),
+        Era::Modern(v) => format!("MCP {v}"),
+    };
+    crate::call_context::add_note(format!(
+        "the MCP server of '{name}' now speaks {found}, not what its manual says; utcp used that. \
+         Save it with: utcp refresh {name}",
+        name = prov.base.name
+    ));
+}
+
+/// `Mcp-Param-*` headers for a `tools/call`, from the `x-mcp-header` marks in the called tool's
+/// input schema (as the manual saved it).
+fn tool_param_headers(params: &Value) -> Vec<(String, String)> {
+    let Some(schema) = crate::call_context::input_schema() else {
+        return Vec::new();
+    };
+    match modern::header_params(&schema) {
+        Ok(marked) if !marked.is_empty() => {
+            modern::param_headers(&marked, params.get("arguments").unwrap_or(&Value::Null))
+        }
+        _ => Vec::new(),
+    }
+}
 
 type PendingMap = Arc<std::sync::Mutex<HashMap<u64, oneshot::Sender<Result<Value>>>>>;
 type SharedWriter = Arc<Mutex<Box<dyn AsyncWrite + Send + Unpin>>>;
@@ -83,6 +162,8 @@ struct McpStdioProcess {
     alive: Arc<AtomicBool>,
     reader: JoinHandle<()>,
     request_timeout: Duration,
+    /// The protocol era this server speaks, found by [`Self::handshake`].
+    era: Era,
 }
 
 impl Drop for McpStdioProcess {
@@ -164,7 +245,7 @@ async fn stdio_read_loop<R: AsyncRead + Unpin>(
             continue; // the caller already gave up (timeout or cancelled)
         };
         let outcome = if let Some(error) = msg.get("error") {
-            Err(anyhow!("MCP error: {}", error))
+            Err(anyhow::Error::new(RpcError(error.clone())))
         } else {
             msg.get("result")
                 .cloned()
@@ -224,6 +305,7 @@ impl McpStdioProcess {
             alive,
             reader,
             request_timeout,
+            era: Era::Legacy,
         }
     }
 
@@ -262,7 +344,103 @@ impl McpStdioProcess {
             .await
     }
 
-    async fn spawn(name: &str, launch: StdioLaunch, request_timeout: Duration) -> Result<Self> {
+    /// Asks the server which protocol versions it speaks (`server/discover`, the spec's stdio
+    /// probe). `Ok(None)` when it did not answer within `timeout`.
+    async fn probe(&self, timeout: Duration) -> Result<Option<Era>> {
+        let params = modern::with_meta(
+            serde_json::json!({}),
+            modern::request_meta(
+                MODERN_VERSIONS[0],
+                crate::call_context::caller().as_deref(),
+                &serde_json::json!({}),
+            ),
+        );
+        let outcome = self
+            .send_request_within("server/discover", params, timeout)
+            .await;
+        let probe = match &outcome {
+            Ok(result) => Some(Ok(result)),
+            Err(e) => match rpc_error(e) {
+                Some(error) => Some(Err(error)),
+                // The server ended or stopped answering: no answer is a legacy server's right,
+                // an ended server is not an answer at all.
+                None if self.is_alive() => return Ok(None),
+                None => return Err(outcome.unwrap_err()),
+            },
+        };
+        modern::era_from_probe(probe)
+            .map(Some)
+            .map_err(|e| anyhow!("MCP server '{}': {e}", self.name))
+    }
+
+    /// Find out how to talk to a new server and get it ready: probe first when the manual says it
+    /// is modern (or nothing is known yet, at `import-mcp`), else `initialize` as before. Either
+    /// way, a server that turns out to speak the other era is spoken to in that one.
+    async fn handshake(&mut self, hint: &Era) -> Result<()> {
+        if matches!(hint, Era::Modern(_)) {
+            match self
+                .probe(STDIO_PROBE_TIMEOUT.min(self.request_timeout))
+                .await?
+            {
+                Some(Era::Modern(v)) => {
+                    self.era = Era::Modern(v);
+                    return Ok(());
+                }
+                Some(Era::Legacy) | None => {}
+            }
+        }
+        match self.initialize().await {
+            Ok(()) => {
+                self.era = Era::Legacy;
+                Ok(())
+            }
+            // A server that refuses `initialize` with an error of its own may be one that dropped
+            // the legacy protocol; ask it.
+            Err(init_err) if rpc_error(&init_err).is_some() && self.is_alive() => {
+                match self.probe(self.request_timeout).await {
+                    Ok(Some(Era::Modern(v))) => {
+                        self.era = Era::Modern(v);
+                        Ok(())
+                    }
+                    _ => Err(init_err),
+                }
+            }
+            Err(init_err) => Err(init_err),
+        }
+    }
+
+    /// A request in this server's era: modern requests carry the protocol `_meta`, and JSON-RPC
+    /// errors only modern servers send are explained.
+    async fn request(&self, method: &str, params: Value) -> Result<Value> {
+        let Era::Modern(version) = &self.era else {
+            return self.send_request(method, params).await;
+        };
+        let params = modern::with_meta(
+            params,
+            modern::request_meta(
+                version,
+                crate::call_context::caller().as_deref(),
+                &client_capabilities(),
+            ),
+        );
+        self.send_request(method, params)
+            .await
+            .map_err(|e| match modern_rpc_error(&e) {
+                Some(error) => anyhow!(
+                    "MCP server '{}': {}",
+                    self.name,
+                    modern::describe_error(error)
+                ),
+                None => e,
+            })
+    }
+
+    async fn spawn(
+        name: &str,
+        launch: StdioLaunch,
+        request_timeout: Duration,
+        hint: &Era,
+    ) -> Result<Self> {
         let StdioLaunch {
             command,
             args,
@@ -320,7 +498,7 @@ impl McpStdioProcess {
         );
         proc.launch = Some(launch);
         proc.pid = pid;
-        proc.initialize().await?;
+        proc.handshake(hint).await?;
         Ok(proc)
     }
 
@@ -342,6 +520,16 @@ impl McpStdioProcess {
     }
 
     async fn send_request(&self, method: &str, params: Value) -> Result<Value> {
+        self.send_request_within(method, params, self.request_timeout)
+            .await
+    }
+
+    async fn send_request_within(
+        &self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
         self.pending
@@ -371,14 +559,25 @@ impl McpStdioProcess {
             ));
         }
 
-        match tokio::time::timeout(self.request_timeout, rx).await {
+        match tokio::time::timeout(timeout, rx).await {
             Ok(Ok(outcome)) => outcome,
             Ok(Err(_)) => Err(anyhow!("MCP server '{}' closed connection", self.name)),
-            Err(_) => Err(anyhow!(
-                "MCP server '{}' did not answer '{method}' within {}s",
-                self.name,
-                self.request_timeout.as_secs_f32()
-            )),
+            Err(_) => {
+                // Modern stdio servers stop work on a request the client gives up on when told.
+                if matches!(self.era, Era::Modern(_)) {
+                    let _ = self
+                        .send_notification(
+                            "notifications/cancelled",
+                            serde_json::json!({"requestId": id, "reason": "timed out"}),
+                        )
+                        .await;
+                }
+                Err(anyhow!(
+                    "MCP server '{}' did not answer '{method}' within {}s",
+                    self.name,
+                    timeout.as_secs_f32()
+                ))
+            }
         }
     }
 }
@@ -391,6 +590,9 @@ pub struct McpTransport {
     stdio_processes: Arc<Mutex<HashMap<String, Arc<StdioSlot>>>>,
     // Map of HTTP MCP URL to negotiated `Mcp-Session-Id` (None when server is stateless)
     http_sessions: Arc<Mutex<HashMap<String, Option<String>>>>,
+    // Protocol era per HTTP MCP URL, once a probe or an answer showed it. Wins over the manual's
+    // `protocol` for this transport's lifetime (the daemon's, or one direct call's).
+    http_eras: Arc<Mutex<HashMap<String, Era>>>,
     // JSON-RPC ids for HTTP requests; unique per transport so concurrent calls never share one.
     next_http_id: AtomicU64,
     // How long one stdio request waits for its answer (`STDIO_REQUEST_TIMEOUT`; shorter in tests).
@@ -415,6 +617,7 @@ impl McpTransport {
             client,
             stdio_processes: Arc::new(Mutex::new(HashMap::new())),
             http_sessions: Arc::new(Mutex::new(HashMap::new())),
+            http_eras: Arc::new(Mutex::new(HashMap::new())),
             next_http_id: AtomicU64::new(1),
             stdio_request_timeout: STDIO_REQUEST_TIMEOUT,
         }
@@ -593,6 +796,247 @@ impl McpTransport {
 
         validate_url_security(url, false)?;
 
+        match self.http_era(prov, url).await {
+            Era::Modern(version) => {
+                match self
+                    .modern_http_request(prov, url, &version, method, &params, true)
+                    .await?
+                {
+                    ModernAnswer::Done(result) => Ok(result),
+                    ModernAnswer::LooksLegacy(why) => {
+                        // The spec's fallback: an answer that is not a modern one means a legacy
+                        // server. Speak legacy to it from now on, and say how to save that.
+                        self.http_eras.lock().await.insert(url.clone(), Era::Legacy);
+                        era_changed_note(prov, &Era::Legacy);
+                        self.legacy_http_request(prov, url, method, params)
+                            .await
+                            .map_err(|e| {
+                                e.context(format!("after a modern request failed ({why})"))
+                            })
+                    }
+                }
+            }
+            Era::Legacy => match self.ensure_http_initialized(prov, url).await {
+                Ok(_) => self.legacy_http_request(prov, url, method, params).await,
+                // A server that refuses `initialize` may have dropped the legacy protocol: ask it.
+                Err(init_err) => match self.probe_http(prov, url).await {
+                    Ok(Era::Modern(version)) => {
+                        self.http_eras
+                            .lock()
+                            .await
+                            .insert(url.clone(), Era::Modern(version.clone()));
+                        era_changed_note(prov, &Era::Modern(version.clone()));
+                        match self
+                            .modern_http_request(prov, url, &version, method, &params, true)
+                            .await?
+                        {
+                            ModernAnswer::Done(result) => Ok(result),
+                            ModernAnswer::LooksLegacy(_) => Err(init_err),
+                        }
+                    }
+                    _ => Err(init_err),
+                },
+            },
+        }
+    }
+
+    /// The era to speak to `url`: what this transport already found, else the manual's.
+    async fn http_era(&self, prov: &McpProvider, url: &str) -> Era {
+        if let Some(era) = self.http_eras.lock().await.get(url) {
+            return era.clone();
+        }
+        Era::from_field(prov.protocol.as_deref())
+    }
+
+    /// A modern POST: the protocol headers (`MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name`,
+    /// `Mcp-Param-*`, `Accept-Language`), then the manual's headers and auth.
+    fn build_modern_post(
+        &self,
+        prov: &McpProvider,
+        url: &str,
+        version: &str,
+        body: &Value,
+        extra: &[(String, String)],
+    ) -> Result<reqwest::RequestBuilder> {
+        let method = body
+            .get("method")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let mut req = self
+            .client
+            .post(url)
+            .header(header::ACCEPT, "application/json, text/event-stream")
+            .header("MCP-Protocol-Version", version)
+            .header("Mcp-Method", method)
+            .json(body);
+        let params = body.get("params");
+        if let Some(name) = params
+            .and_then(|p| p.get("name").or_else(|| p.get("uri")))
+            .and_then(Value::as_str)
+            .filter(|_| matches!(method, "tools/call" | "resources/read" | "prompts/get"))
+        {
+            req = req.header("Mcp-Name", modern::header_value(name));
+        }
+        for (k, v) in extra {
+            req = req.header(k, v);
+        }
+        let own_language = prov.headers.as_ref().is_some_and(|h| {
+            h.keys()
+                .any(|k| k.eq_ignore_ascii_case(header::ACCEPT_LANGUAGE.as_str()))
+        });
+        if !own_language {
+            if let Some(lang) = modern::accept_language() {
+                req = req.header(header::ACCEPT_LANGUAGE, lang);
+            }
+        }
+        if let Some(headers) = &prov.headers {
+            for (k, v) in headers {
+                req = req.header(k, v);
+            }
+        }
+        if let Some(auth) = &prov.base.auth {
+            req = self.apply_auth(req, auth)?;
+        }
+        Ok(req)
+    }
+
+    /// POST one modern request and read the JSON-RPC answer from the body, whatever the HTTP
+    /// status: modern servers send their errors with `400`, and Google answers a missing token
+    /// with `401` and a tool result that explains it. `None` when the body holds no JSON-RPC
+    /// answer.
+    async fn post_modern(
+        &self,
+        prov: &McpProvider,
+        url: &str,
+        version: &str,
+        body: &Value,
+        extra: &[(String, String)],
+    ) -> Result<(reqwest::StatusCode, Option<Value>)> {
+        let response = self
+            .build_modern_post(prov, url, version, body, extra)?
+            .send()
+            .await?;
+        let response = crate::transports::rate_limit::reject_rate_limited(response).await?;
+        let status = response.status();
+        let bytes = response.bytes().await?;
+        let answer = Self::parse_mcp_http_body(&bytes)
+            .ok()
+            .filter(|m| m.get("result").is_some() || m.get("error").is_some());
+        Ok((status, answer))
+    }
+
+    /// One modern request. `retry_version` allows one retry at another version the server lists
+    /// in an `UnsupportedProtocolVersion` error.
+    async fn modern_http_request(
+        &self,
+        prov: &McpProvider,
+        url: &str,
+        version: &str,
+        method: &str,
+        params: &Value,
+        retry_version: bool,
+    ) -> Result<ModernAnswer> {
+        let params_with_meta = modern::with_meta(
+            params.clone(),
+            modern::request_meta(
+                version,
+                crate::call_context::caller().as_deref(),
+                &client_capabilities(),
+            ),
+        );
+        let extra = if method == "tools/call" {
+            tool_param_headers(params)
+        } else {
+            Vec::new()
+        };
+        let body = serde_json::json!({
+            "jsonrpc": "2.0",
+            "method": method,
+            "params": params_with_meta,
+            "id": self.next_http_id(),
+        });
+        let (status, answer) = self.post_modern(prov, url, version, &body, &extra).await?;
+        let Some(answer) = answer else {
+            return match status.as_u16() {
+                400 | 404 | 405 => Ok(ModernAnswer::LooksLegacy(format!("HTTP {status}"))),
+                _ if status.is_success() => Err(anyhow!(
+                    "MCP request '{method}' got no JSON-RPC answer ({status})"
+                )),
+                _ => Err(anyhow!("MCP request failed: {status}")),
+            };
+        };
+        if let Some(result) = answer.get("result") {
+            return Ok(ModernAnswer::Done(result.clone()));
+        }
+        let error = &answer["error"];
+        let code = error.get("code").and_then(Value::as_i64).unwrap_or(0);
+        if code == modern::UNSUPPORTED_PROTOCOL_VERSION {
+            let probe = modern::era_from_probe(Some(Err(error)));
+            return match probe {
+                Ok(Era::Modern(other)) if other != version && retry_version => {
+                    self.http_eras
+                        .lock()
+                        .await
+                        .insert(url.to_string(), Era::Modern(other.clone()));
+                    Box::pin(self.modern_http_request(prov, url, &other, method, params, false))
+                        .await
+                }
+                Ok(Era::Legacy) => Ok(ModernAnswer::LooksLegacy(
+                    "the server lists only legacy versions".to_string(),
+                )),
+                Ok(_) => Err(anyhow!("MCP server refused protocol version {version}")),
+                Err(why) => Err(anyhow!("{why}")),
+            };
+        }
+        if modern::is_modern_error_code(code) {
+            return Err(anyhow!("{}", modern::describe_error(error)));
+        }
+        // A legacy Streamable HTTP server refuses a request without a session with `400`.
+        if status == reqwest::StatusCode::BAD_REQUEST {
+            return Ok(ModernAnswer::LooksLegacy(format!("HTTP 400: {error}")));
+        }
+        if status.is_success() {
+            return Err(anyhow::Error::new(RpcError(error.clone())));
+        }
+        Err(anyhow!("MCP request failed: {status}: {error}"))
+    }
+
+    /// The spec's era probe over HTTP: a modern `server/discover`. Anything but a modern answer
+    /// means a legacy server.
+    async fn probe_http(&self, prov: &McpProvider, url: &str) -> Result<Era> {
+        let version = MODERN_VERSIONS[0];
+        let body = serde_json::json!({
+            "jsonrpc": "2.0",
+            "method": "server/discover",
+            "params": modern::with_meta(
+                serde_json::json!({}),
+                modern::request_meta(
+                    version,
+                    crate::call_context::caller().as_deref(),
+                    &serde_json::json!({}),
+                ),
+            ),
+            "id": self.next_http_id(),
+        });
+        // A server that can't be reached is not a legacy one: say so.
+        let (_, answer) = self.post_modern(prov, url, version, &body, &[]).await?;
+        let probe = answer
+            .as_ref()
+            .and_then(|a| match (a.get("result"), a.get("error")) {
+                (Some(r), _) => Some(Ok(r)),
+                (None, Some(e)) => Some(Err(e)),
+                _ => None,
+            });
+        modern::era_from_probe(probe).map_err(|e| anyhow!("{e}"))
+    }
+
+    async fn legacy_http_request(
+        &self,
+        prov: &McpProvider,
+        url: &String,
+        method: &str,
+        params: Value,
+    ) -> Result<Value> {
         let mut session_id = self.ensure_http_initialized(prov, url).await?;
 
         let request = serde_json::json!({
@@ -650,20 +1094,24 @@ impl McpTransport {
         current: &mut Option<Arc<McpStdioProcess>>,
         name: &str,
         launch: StdioLaunch,
+        hint: &Era,
     ) -> Result<Arc<McpStdioProcess>> {
         *current = None;
         slot.attempted.store(true, Ordering::SeqCst);
         slot.stopped.store(false, Ordering::SeqCst);
         let process =
-            Arc::new(McpStdioProcess::spawn(name, launch, self.stdio_request_timeout).await?);
+            Arc::new(McpStdioProcess::spawn(name, launch, self.stdio_request_timeout, hint).await?);
         *current = Some(Arc::clone(&process));
         slot.starts.fetch_add(1, Ordering::SeqCst);
         Ok(process)
     }
 
+    /// The running server of `prov`, started if needed. `hint` is the era to try first when it
+    /// has to start (the manual's `protocol`, or modern at discovery).
     async fn get_or_create_stdio_process(
         &self,
         prov: &McpProvider,
+        hint: &Era,
     ) -> Result<Arc<McpStdioProcess>> {
         let slot = self.stdio_slot(&prov.base.name).await;
         // Concurrent first calls to the same server wait here for one start-up.
@@ -677,8 +1125,14 @@ impl McpTransport {
         }
         // Not started yet, the server exited, or it was started with other settings: start a
         // fresh one. Calls still running on the old server finish before it is stopped.
-        self.start_stdio_process(&slot, &mut current, &prov.base.name, launch)
-            .await
+        let process = self
+            .start_stdio_process(&slot, &mut current, &prov.base.name, launch, hint)
+            .await?;
+        // Only a manual that recorded an era can be out of date (discovery passes none).
+        if prov.protocol.is_some() && process.era != *hint {
+            era_changed_note(prov, &process.era);
+        }
+        Ok(process)
     }
 
     fn stdio_status(slot: &StdioSlot, process: Option<&Arc<McpStdioProcess>>) -> McpServerStatus {
@@ -750,8 +1204,9 @@ impl McpTransport {
         if let Some(old) = current.take() {
             old.stop();
         }
+        let hint = Era::from_field(prov.protocol.as_deref());
         let process = self
-            .start_stdio_process(&slot, &mut current, &prov.base.name, launch)
+            .start_stdio_process(&slot, &mut current, &prov.base.name, launch, &hint)
             .await?;
         Ok(Self::stdio_status(&slot, Some(&process)))
     }
@@ -760,8 +1215,9 @@ impl McpTransport {
         if prov.is_http() {
             self.mcp_http_request(prov, method, params).await
         } else if prov.is_stdio() {
-            let process = self.get_or_create_stdio_process(prov).await?;
-            process.send_request(method, params).await
+            let hint = Era::from_field(prov.protocol.as_deref());
+            let process = self.get_or_create_stdio_process(prov, &hint).await?;
+            process.request(method, params).await
         } else {
             Err(anyhow!(
                 "MCP provider must have either 'url' (HTTP) or 'command' (stdio)"
@@ -860,113 +1316,156 @@ impl McpTransport {
         prov: &McpProvider,
         params: Value,
     ) -> Result<Box<dyn StreamResult>> {
-        let process = self.get_or_create_stdio_process(prov).await?;
+        let hint = Era::from_field(prov.protocol.as_deref());
+        let process = self.get_or_create_stdio_process(prov, &hint).await?;
         let (tx, rx) = tokio::sync::mpsc::channel(1);
         tokio::spawn(async move {
-            let outcome = process.send_request("tools/call", params).await;
+            let outcome = process
+                .request("tools/call", params)
+                .await
+                .and_then(finish_call);
             let _ = tx.send(outcome).await;
         });
         Ok(crate::transports::stream::boxed_channel_stream(rx, None))
     }
 }
 
-#[async_trait]
-impl ClientTransport for McpTransport {
-    async fn register_tool_provider(&self, _prov: &dyn Provider) -> Result<Vec<Tool>> {
-        let mcp_prov = _prov
-            .as_any()
-            .downcast_ref::<McpProvider>()
-            .ok_or_else(|| anyhow!("Provider is not an McpProvider"))?;
+impl McpTransport {
+    /// Ask an MCP server which protocol era it speaks and for its tools, the way `import-mcp`
+    /// and `refresh` do: the spec's probe first (whatever the manual says), then `tools/list` in
+    /// that era, page by page. Over HTTP, a modern tool whose `x-mcp-header` marks are invalid is
+    /// left out, as the spec requires, and named in `warnings`.
+    pub async fn discover(&self, prov: &McpProvider) -> Result<McpDiscovery> {
+        let modern = Era::Modern(MODERN_VERSIONS[0].to_string());
+        let era = if prov.is_http() {
+            let url = prov
+                .url
+                .as_ref()
+                .ok_or_else(|| anyhow!("No URL provided for HTTP MCP provider"))?;
+            validate_url_security(url, false)?;
+            let era = self.probe_http(prov, url).await?;
+            self.http_eras.lock().await.insert(url.clone(), era.clone());
+            era
+        } else if prov.is_stdio() {
+            self.get_or_create_stdio_process(prov, &modern)
+                .await?
+                .era
+                .clone()
+        } else {
+            return Err(anyhow!(
+                "MCP provider must have either 'url' (HTTP) or 'command' (stdio)"
+            ));
+        };
+        let check_headers = prov.is_http() && matches!(era, Era::Modern(_));
 
-        let mut parsed = Vec::new();
-        let mut cursor: Value = Value::Null;
-
+        let mut tools = Vec::new();
+        let mut warnings = Vec::new();
+        let mut cursor: Option<String> = None;
         loop {
-            let params = if cursor.is_null() {
-                serde_json::json!({})
-            } else {
-                serde_json::json!({ "cursor": cursor })
+            let params = match &cursor {
+                None => serde_json::json!({}),
+                Some(c) => serde_json::json!({ "cursor": c }),
             };
-            let result = self.mcp_request(mcp_prov, "tools/list", params).await?;
-
-            if let Some(tools) = result.get("tools").and_then(|v| v.as_array()) {
-                for tool in tools {
-                    if let Ok(mut t) = serde_json::from_value::<Tool>(tool.clone()) {
-                        t.annotations = crate::tools::object_annotations(t.annotations);
-                        parsed.push(t);
-                    } else if let Some(obj) = tool.as_object() {
-                        // Standard MCP `tools/list` schema uses `inputSchema` + optional `outputSchema`
-                        let Some(name) = obj.get("name").and_then(|v| v.as_str()) else {
-                            continue;
-                        };
-                        let description = obj
-                            .get("description")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or_default()
-                            .to_string();
-                        let raw_in = obj
-                            .get("inputSchema")
-                            .or_else(|| obj.get("inputs"))
-                            .cloned()
-                            .unwrap_or_else(|| serde_json::json!({"type": "object"}));
-                        let raw_out = obj
-                            .get("outputSchema")
-                            .or_else(|| obj.get("outputs"))
-                            .cloned()
-                            .unwrap_or_else(|| serde_json::json!({"type": "object"}));
-                        let inputs = serde_json::from_value(raw_in).unwrap_or(
-                            crate::tools::ToolInputOutputSchema {
-                                type_: "object".to_string(),
-                                properties: None,
-                                required: None,
-                                description: None,
-                                title: None,
-                                items: None,
-                                enum_: None,
-                                minimum: None,
-                                maximum: None,
-                                format: None,
-                            },
-                        );
-                        let outputs = serde_json::from_value(raw_out).unwrap_or(
-                            crate::tools::ToolInputOutputSchema {
-                                type_: "object".to_string(),
-                                properties: None,
-                                required: None,
-                                description: None,
-                                title: None,
-                                items: None,
-                                enum_: None,
-                                minimum: None,
-                                maximum: None,
-                                format: None,
-                            },
-                        );
-                        parsed.push(Tool {
-                            name: name.to_string(),
-                            description,
-                            inputs,
-                            outputs,
-                            tags: vec!["mcp".to_string()],
-                            average_response_size: None,
-                            provider: serde_json::to_value(mcp_prov).ok(),
-                            annotations: crate::tools::object_annotations(
-                                obj.get("annotations").cloned(),
-                            ),
-                        });
+            let result = self.mcp_request(prov, "tools/list", params).await?;
+            for tool in result
+                .get("tools")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                if check_headers {
+                    let schema = tool
+                        .get("inputSchema")
+                        .or_else(|| tool.get("inputs"))
+                        .unwrap_or(&Value::Null);
+                    if let Err(why) = modern::header_params(schema) {
+                        let name = tool.get("name").and_then(Value::as_str).unwrap_or("?");
+                        warnings.push(format!("tool '{name}' left out: {why}"));
+                        continue;
                     }
                 }
-            }
-
-            match result.get("nextCursor") {
-                Some(Value::String(next)) if !next.is_empty() => {
-                    cursor = Value::String(next.clone());
+                if let Some(t) = parse_tool(tool, prov) {
+                    tools.push(t);
                 }
+            }
+            match result.get("nextCursor") {
+                Some(Value::String(next)) if !next.is_empty() => cursor = Some(next.clone()),
                 _ => break,
             }
         }
+        Ok(McpDiscovery {
+            protocol: era.field(),
+            tools,
+            warnings,
+        })
+    }
+}
 
-        Ok(parsed)
+/// One tool of a `tools/list` answer: UTCP-shaped (`inputs`/`outputs`), or MCP-shaped
+/// (`inputSchema` + optional `outputSchema`).
+fn parse_tool(tool: &Value, prov: &McpProvider) -> Option<Tool> {
+    if let Ok(mut t) = serde_json::from_value::<Tool>(tool.clone()) {
+        t.annotations = crate::tools::object_annotations(t.annotations);
+        return Some(t);
+    }
+    let obj = tool.as_object()?;
+    let name = obj.get("name").and_then(Value::as_str)?;
+    let description = obj
+        .get("description")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let schema = |keys: [&str; 2]| -> crate::tools::ToolInputOutputSchema {
+        let raw = obj
+            .get(keys[0])
+            .or_else(|| obj.get(keys[1]))
+            .cloned()
+            .unwrap_or_else(|| serde_json::json!({"type": "object"}));
+        serde_json::from_value(raw).unwrap_or(crate::tools::ToolInputOutputSchema {
+            type_: "object".to_string(),
+            properties: None,
+            required: None,
+            description: None,
+            title: None,
+            items: None,
+            enum_: None,
+            minimum: None,
+            maximum: None,
+            format: None,
+        })
+    };
+    Some(Tool {
+        name: name.to_string(),
+        description,
+        inputs: schema(["inputSchema", "inputs"]),
+        outputs: schema(["outputSchema", "outputs"]),
+        tags: vec!["mcp".to_string()],
+        average_response_size: None,
+        provider: serde_json::to_value(prov).ok(),
+        annotations: crate::tools::object_annotations(obj.get("annotations").cloned()),
+    })
+}
+
+/// A `tools/call` result as the caller gets it. A server that asks for input first (a modern
+/// `input_required` result, such as an approval) gets an error that says so.
+fn finish_call(result: Value) -> Result<Value> {
+    if result.get("resultType").and_then(Value::as_str) == Some("input_required") {
+        return Err(anyhow!(
+            "the MCP server asks for input before it runs this tool (an approval), and this utcp \
+             does not answer such questions yet"
+        ));
+    }
+    Ok(modern::clean_result(result))
+}
+
+#[async_trait]
+impl ClientTransport for McpTransport {
+    async fn register_tool_provider(&self, prov: &dyn Provider) -> Result<Vec<Tool>> {
+        let mcp_prov = prov
+            .as_any()
+            .downcast_ref::<McpProvider>()
+            .ok_or_else(|| anyhow!("Provider is not an McpProvider"))?;
+        Ok(self.discover(mcp_prov).await?.tools)
     }
 
     async fn deregister_tool_provider(&self, _prov: &dyn Provider) -> Result<()> {
@@ -1007,7 +1506,7 @@ impl ClientTransport for McpTransport {
             "arguments": args,
         });
 
-        self.mcp_request(mcp_prov, "tools/call", params).await
+        finish_call(self.mcp_request(mcp_prov, "tools/call", params).await?)
     }
 
     async fn call_tool_stream(
@@ -1031,6 +1530,18 @@ impl ClientTransport for McpTransport {
         });
 
         if mcp_prov.is_http() {
+            if let Some(url) = &mcp_prov.url {
+                // A modern answer is one JSON-RPC response, as over stdio.
+                if let Era::Modern(_) = self.http_era(mcp_prov, url).await {
+                    let outcome = self
+                        .mcp_request(mcp_prov, "tools/call", params)
+                        .await
+                        .and_then(finish_call);
+                    let (tx, rx) = tokio::sync::mpsc::channel(1);
+                    let _ = tx.send(outcome).await;
+                    return Ok(crate::transports::stream::boxed_channel_stream(rx, None));
+                }
+            }
             self.mcp_http_stream(mcp_prov, params).await
         } else if mcp_prov.is_stdio() {
             self.mcp_stdio_stream(mcp_prov, params).await
@@ -1085,6 +1596,7 @@ mod tests {
             command: None,
             args: None,
             env_vars: None,
+            protocol: None,
         };
 
         let err = transport
@@ -1178,6 +1690,7 @@ mod tests {
             command: None,
             args: None,
             env_vars: None,
+            protocol: None,
         };
 
         let transport = McpTransport::new();
@@ -1290,6 +1803,7 @@ mod tests {
             command: None,
             args: None,
             env_vars: None,
+            protocol: None,
         };
 
         let tools = McpTransport::new()
@@ -1411,6 +1925,7 @@ mod tests {
             command: None,
             args: None,
             env_vars: None,
+            protocol: None,
         };
 
         let transport = McpTransport::new();
@@ -1522,6 +2037,7 @@ mod tests {
             command: Some(command.to_string()),
             args: None,
             env_vars: None,
+            protocol: None,
         }
     }
 
@@ -1625,7 +2141,10 @@ mod tests {
             .lock()
             .await
             .insert(prov.base.name.clone(), slot_holding(Arc::clone(&live)));
-        let got = transport.get_or_create_stdio_process(&prov).await.unwrap();
+        let got = transport
+            .get_or_create_stdio_process(&prov, &Era::Legacy)
+            .await
+            .unwrap();
         assert!(Arc::ptr_eq(&got, &live));
 
         // Streaming through the router returns this call's own answer.
@@ -1646,7 +2165,7 @@ mod tests {
         let mut changed = prov.clone();
         changed.env_vars = Some(HashMap::from([("TOKEN".into(), "rotated".into())]));
         let err = transport
-            .get_or_create_stdio_process(&changed)
+            .get_or_create_stdio_process(&changed, &Era::Legacy)
             .await
             .err()
             .expect("server with old settings must not be reused")
@@ -1671,7 +2190,7 @@ mod tests {
             .await
             .insert(prov.base.name.clone(), slot_holding(Arc::new(dead)));
         let err = transport
-            .get_or_create_stdio_process(&prov)
+            .get_or_create_stdio_process(&prov, &Era::Legacy)
             .await
             .err()
             .expect("dead server must not be reused")
@@ -1991,7 +2510,10 @@ mod tests {
         assert_ne!(second_pid, first_pid, "crashed server was not replaced");
 
         // 3. Killed from outside: once its output closes, the next call starts another one.
-        let process = transport.get_or_create_stdio_process(&prov).await.unwrap();
+        let process = transport
+            .get_or_create_stdio_process(&prov, &Era::Legacy)
+            .await
+            .unwrap();
         kill_process(second_pid);
         for _ in 0..250 {
             if !process.is_alive() {

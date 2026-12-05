@@ -54,7 +54,8 @@ A fast, cross-platform (Linux & Windows), Zero-MCP **Universal Tool Calling Prot
   next call. Servers started through `npx` or `uvx` are stopped with their whole process tree (SIGTERM first, then
   SIGKILL after 2 s), so none are left running after discovery, `deregister` or `daemon stop`. A `docker run -i`
   container stops when its stdin closes or it gets the forwarded SIGTERM; one that ignores both keeps running, so
-  add `--init` for such servers.
+  add `--init` for such servers. utcp speaks both MCP protocol eras: the current `2026-07-28` one (no session; Google
+  Workspace's servers) and the older ones, finds out which a server speaks at import, and saves it in the manual.
 - **Manage Local MCP Servers:** `utcp daemon servers` shows each server the daemon runs (state, PID, uptime,
   restart count); `utcp daemon restart-server <manual>` and `stop-server <manual>` fix a hung one without
   restarting the daemon. The bundled agent skill teaches agents to do this themselves. Pressing Ctrl+C on a

@@ -137,6 +137,39 @@ upstream's core engine and outbound transports active out of the box:
     extra crates and running zero background activity unless a third-party MCP-only server is explicitly imported via
     `utcp import-mcp`. Allows IDEs, CLIs, and headless gateways to stay 100% free of MCP configurations even when a
     vendor only ships an MCP binary or URL.
+    - **Two protocol eras** (0.4.0): utcp is a *dual-era* client in the sense of the MCP 2026-07-28 spec
+      ([Versioning and Compatibility](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning)).
+      - *Legacy* (2025-11-25 and earlier): an `initialize` handshake, `2024-11-05` over stdio and `2025-03-26`
+        Streamable HTTP with `Mcp-Session-Id` sessions kept per URL.
+      - *Modern* (`2026-07-28`): no handshake and no session. Every request's `params._meta` carries
+        `io.modelcontextprotocol/protocolVersion`, `clientInfo` (`{"name": "utcp (<agent>)", "version": ...}`, the
+        agent from the caller detection, plain `utcp` for a terminal) and `clientCapabilities` (`{}`: utcp answers
+        no server requests yet). Over HTTP it also sends `MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name` (for
+        `tools/call`), an `Mcp-Param-<Name>` header for each argument the tool's input schema marks `x-mcp-header`
+        (values outside plain visible ASCII as `=?base64?...?=`), and `Accept-Language` from the locale (`LC_ALL`,
+        `LC_MESSAGES`, `LANG`; `de_DE.UTF-8` -> `de-DE`) unless the manual sets one. The JSON-RPC answer is read
+        from the body whatever the HTTP status (modern servers send errors with `400`; Google answers a missing
+        token with `401` and a tool result explaining it). `resultType: "complete"` and
+        `_meta["io.modelcontextprotocol/serverInfo"]` are removed from results; other `_meta` keys stay.
+      - **Detection** at `import-mcp` and `refresh`, as the spec says: a modern `server/discover` probe. A
+        `DiscoverResult` or a modern error (`-32020` to `-32099`; `-32022` lists the supported versions) means a
+        modern server; anything else, or (stdio) no answer within 15 s, a legacy one. The newest version both speak
+        wins; a server that lists only versions before 2026-07-28 is legacy. The result is saved in each tool's
+        provider as `"protocol": "2026-07-28"` or `"legacy"` and shown by `import-mcp` (`Protocols : mcp
+        (2026-07-28)`) and `refresh` (`MCP 2026-07-28`). A manual without `protocol` (written before 0.4.0) is
+        legacy, so nothing changes for it.
+      - **Calls** speak the saved era. A server that changed era since is still reached: a legacy `initialize`
+        that is refused leads to a probe, and a modern request answered with `400`, `404` or `405` without a
+        modern error falls back to legacy. The transport keeps what it found (per URL, or per stdio server
+        process) and the call's answer gets the note `the MCP server of '<manual>' now speaks ...; Save it with:
+        utcp refresh <manual>`. A new stdio server of a modern manual is probed once at start.
+      - Over HTTP, a modern tool whose `x-mcp-header` marks break the spec's rules (not reachable through
+        `properties` alone, not on a string, integer or boolean, not a header token, used twice) is left out of the
+        manual, as the spec requires, and `import-mcp` / `refresh` print `Left out  : tool '<name>' left out: ...`.
+      - `-32021` (`MissingRequiredClientCapability`) and `-32020` (`HeaderMismatch`) become errors saying what
+        happened; a stdio server that times out a modern request gets `notifications/cancelled`.
+      - Not yet: answering `input_required` results (approvals, part B of 0.4.0) fails with a clear error;
+        legacy `elicitation/create` on SSE streams and URL-mode elicitation are not supported.
     - One stdio server process per manual is shared by all callers. A single reader task routes each answer to the
       caller waiting on its JSON-RPC `id`, so concurrent calls never wait in line or receive another call's answer,
       and answers may arrive in any order. Each request times out after 60 s; a server that exits fails its waiting
@@ -833,7 +866,7 @@ bypass the daemon and force standalone execution.
 | `utcp daemon stop-server <manual>` | Stops a manual's local MCP server now; waiting calls fail at once and the next call starts it again. Errors for unknown manuals and manuals without a local server. | Management (Daemon IPC) |
 | `utcp daemon restart-server <manual>` | Stops a manual's local MCP server and starts it again now, printing the new PID (or the start error). | Management (Daemon IPC) |
 | `utcp import <source> [-o <path>] [--name <ns>] [--base-url <url>] [-H <k:v>] [--register [--hint <text>]]` | Proactive OpenAPI/Swagger/UTCP conversion to disk ("cache-before-register"). The name defaults to the first URL host label or the file name. `${VAR}` placeholders in `-H` are resolved for the spec download (also `register` and `refresh`) but saved as placeholders; a failed download names unset ones. | Cold |
-| `utcp import-mcp [<name>] (--command <program> [--arg <a>...] [-e KEY=VALUE...] \| --url <url> [-H <k:v>...]) [-o <path>] [--register [--hint <text>]]` | Discovers tools via MCP `initialize` + `tools/list` (60 s timeout) and writes a lazy `.utcp.json` manual (`mcp` outbound client). `--command` is the program only; each `--arg` is one argument (values may start with `-`). `${VAR}` placeholders in `-e`/`-H` are resolved for discovery from the shell, `.env` and the secrets command but saved as placeholders; discovery errors name unset ones. The name defaults to the URL host (`mcp.context7.com` -> `context7`) or the launched package (`npx -y @upstash/context7-mcp` -> `context7`). Each tool keeps its MCP `annotations` object (`readOnlyHint`, ...) in the manual. | Cold |
+| `utcp import-mcp [<name>] (--command <program> [--arg <a>...] [-e KEY=VALUE...] \| --url <url> [-H <k:v>...]) [-o <path>] [--register [--hint <text>]]` | Discovers tools (60 s timeout): finds the server's MCP protocol era (a `server/discover` probe; see section 2, `mcp`), then `tools/list`, and writes a lazy `.utcp.json` manual (`mcp` outbound client) whose provider saves the era as `protocol`. `--command` is the program only; each `--arg` is one argument (values may start with `-`). `${VAR}` placeholders in `-e`/`-H` are resolved for discovery from the shell, `.env` and the secrets command but saved as placeholders; discovery errors name unset ones. The name defaults to the URL host (`mcp.context7.com` -> `context7`) or the launched package (`npx -y @upstash/context7-mcp` -> `context7`). Each tool keeps its MCP `annotations` object (`readOnlyHint`, ...) in the manual. | Cold |
 | `utcp register <name> [<source>] [--cache \| --no-cache] [--base-url <url>] [-H <k:v>] [--hint <text>]` | Registers a manual into `.utcp_config.json`, caches `manuals/<name>.utcp.json`, and rebuilds `search_index.bin`. Without `<source>`, re-registers a deregistered manual offline from its saved copy (`--hint` is still allowed). `--hint` sets the few words shown next to the name in the skill description; without it an existing hint is kept. Prints a `Hint` line (or how to add one). | Cold |
 | `utcp stage <name> <source> [--base-url <url>] [-H <k:v>] [--hint <text>]` | Like `register`, into the staging area (`manuals/staged/`); the active manuals, index and skills are untouched, and the daemon reloads so `--staged` calls work. Prints `Staged`, `Replaces`, `Hint`, `Secrets` and `Next` lines. | Cold |
 | `utcp diff [<name>... \| <manual>.<tool>...] [--json]` | With `<manual>.<tool>` names, shows each tool's changed parts, old against new (section 5). Otherwise compares staged manuals with the manuals they replace: `new manual, N tools`, or counts plus `+` added, `-` removed and `~` changed tools (`~ tool: what; what`, section 5), and a hint change. `--json` gives `changed` as `[{"tool", "what": [...]}]`. Ends with a `Next` list: see the tools (`utcp list <manual> --staged`), check they are found (`utcp search --staged`), test, promote, discard; the promote and discard lines name exactly the manuals shown, a shared `<prefix>_` as `'<prefix>_*'` when that selects no other staged manual (`utcp promote 'azdo_*' zoo`); and one change (`utcp diff <manual>.<tool>`). | Cold (Sync) |

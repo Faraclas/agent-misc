@@ -76,7 +76,10 @@ MCP servers. A change you make here changes them for all agents.
   `--arg` and each environment variable with `-e 'KEY=${VAR}'`. A server's `mcpServers` JSON (from its README) maps
   directly: `command` to `--command`, each `args` entry to `--arg`, each `env` entry to `-e`. Remote servers take
   auth in `-H`. Discovery waits up to 60 s, since a first `npx` or `uvx` run downloads the package. The name is
-  optional (taken from the URL host or package).
+  optional (taken from the URL host or package). It also saves which MCP protocol the server speaks (`Protocols :
+  mcp (2026-07-28)` or `mcp (legacy)`); a call whose note says `the MCP server of '<name>' now speaks ...` worked,
+  and the user may want `{{BIN_NAME}} refresh <name>` to save the change. `Left out  : tool ...` lines name tools
+  whose definition breaks the MCP spec; the other tools work.
 - Local MCP servers (imported with `--command`) run inside the daemon, start on first use and are shared by every
   agent. A restart or stop fails the calls waiting on that server at once ("was stopped on request"), including
   other agents' calls. To keep a server off for good, ask the user before `{{BIN_NAME}} deregister <name>`.
