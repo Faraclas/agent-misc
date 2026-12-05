@@ -2091,7 +2091,9 @@ async fn an_oauth_sign_in_supplies_the_manuals_token_everywhere() {
             "Authorization: Bearer ${DYN_API_API_KEY}",
         ],
     );
-    assert!(run_ok(&env, &["list", "private_api"]).contains("get_x"));
+    // Read the manual directly: right after `register` the daemon may not have reloaded yet (the
+    // best-effort reload notice; see the roadmap's daemon-reload race), and this checks the download.
+    assert!(run_ok(&env, &["--direct", "list", "private_api"]).contains("get_x"));
 
     let out = run_ok(&env, &["auth", "logout", "DYN_API_API_KEY"]);
     assert!(
