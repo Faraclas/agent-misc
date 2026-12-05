@@ -348,17 +348,42 @@ impl SignIn {
 }
 
 /// Signs in profile `name` and saves its tokens. `flow` overrides the profile's; `open` shows the
-/// browser sign-in page (it gets the URL), `say` prints device-code instructions. The key is made
-/// ready before the sign-in starts, so a missing keyring fails before the user signs in.
+/// browser sign-in page (it gets the URL), `say` prints device-code instructions, and `ask_secret` asks
+/// for a client secret without showing it (profiles with `client_secret = "ask"`). The key and the
+/// client secret are made ready before the sign-in starts, so neither fails after the user signed in.
 pub async fn login(
     paths: &UtcpPaths,
     name: &str,
     flow: Option<Flow>,
     open: &(dyn Fn(&str) + Sync),
     say: &(dyn Fn(&str) + Sync),
+    ask_secret: &(dyn Fn(&str) -> Result<String> + Sync),
 ) -> Result<SignIn> {
     let config = config::require(paths)?;
     let profile = config.profile(name)?.clone();
+    let secret = match profile.client_secret_source()? {
+        None => None,
+        Some(config::ClientSecretSource::Ask) => {
+            let secret = ask_secret(&format!("Client secret for {name}"))?;
+            let secret = secret.trim().to_string();
+            anyhow::ensure!(!secret.is_empty(), "no client secret was entered");
+            Some(secret)
+        }
+        Some(config::ClientSecretSource::Var(var)) => {
+            let wanted: BTreeSet<String> = [var.clone()].into_iter().collect();
+            let env = crate::catalog::load_env_map_for(paths, Some(&wanted));
+            let secret = env
+                .get(&var)
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            Some(secret.ok_or_else(|| {
+                anyhow!(
+                    "profile {name}: `client_secret` names ${{{var}}}, which is not set; add it where \
+                     utcp reads secrets (its .env file, the secrets command or the environment)"
+                )
+            })?)
+        }
+    };
     let source = KeySource::for_config(&config, paths)?;
     let dir = paths.oauth_dir();
     let key = {
@@ -369,9 +394,17 @@ pub async fn login(
     let endpoints = flow::endpoints(&http, &profile).await?;
     let record = match flow.unwrap_or(profile.flow) {
         Flow::Browser => {
-            flow::login_browser(&http, &profile, &endpoints, open, flow::BROWSER_TIMEOUT).await?
+            flow::login_browser(
+                &http,
+                &profile,
+                &endpoints,
+                secret,
+                open,
+                flow::BROWSER_TIMEOUT,
+            )
+            .await?
         }
-        Flow::DeviceCode => flow::login_device(&http, &profile, &endpoints, say).await?,
+        Flow::DeviceCode => flow::login_device(&http, &profile, &endpoints, secret, say).await?,
     };
     let summary = SignIn::of(&record);
     let cache_key: CacheKey = (dir.clone(), name.to_string());

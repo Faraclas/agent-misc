@@ -325,6 +325,7 @@ scopes = ["https://graph.microsoft.com/.default", "offline_access"]
 # redirect_uri = "http://127.0.0.1"        # default "http://localhost"; utcp adds the port
 # redirect_port = 53682                    # default: a free port
 # login_hint = "you@example.com"           # preselects the account on the sign-in page
+# client_secret = "ask"                    # only if the provider wants one (Google); or "${VAR}"
 ```
 
 - **`issuer`:** utcp reads the endpoints from its discovery document. `authorize_url`, `token_url` and
@@ -333,6 +334,15 @@ scopes = ["https://graph.microsoft.com/.default", "offline_access"]
 - **`client_id`:** utcp ships none. Use a client your organization allows: its own app registration or a published
   public client. OAuth public clients have no secret; the provider enforces sign-in, MFA, Conditional Access and
   consent.
+- **`client_secret`:** only for providers that want one even from a desktop client. Google does (measured
+  2026-12-04: "client_secret is missing" without it), although its docs call it optional. It is never written
+  here:
+  - `"ask"`: `auth login` asks for it without showing it (or reads one line from stdin when piped);
+  - `"${VAR}"`: taken from the secret sources, such as `export VAR=...` in the shell file your secrets command
+    reads.
+
+  The secret used at sign-in is stored in the encrypted token file and reused for refreshes; after changing it,
+  sign in again.
 - **`scopes`:** Microsoft Entra issues a refresh token only when `offline_access` is in the list. Without one, the
   access token can't be renewed, and `auth login` and `auth status` say so.
 - **`redirect_uri`:** must match the client's registration. Microsoft Graph CLI's client accepts `http://localhost`

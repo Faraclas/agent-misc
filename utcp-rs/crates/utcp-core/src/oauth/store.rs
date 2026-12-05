@@ -322,6 +322,9 @@ pub struct TokenRecord {
     pub refresh_token: Option<String>,
     /// The scopes the server says it granted (`scope` of the token response), if it said.
     pub scope: Option<String>,
+    /// The client secret used at sign-in (profiles with `client_secret`), for refreshes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_secret: Option<String>,
 }
 
 impl std::fmt::Debug for TokenRecord {
@@ -337,6 +340,10 @@ impl std::fmt::Debug for TokenRecord {
                 &self.refresh_token.as_ref().map(|_| "[REDACTED]"),
             )
             .field("scope", &self.scope)
+            .field(
+                "client_secret",
+                &self.client_secret.as_ref().map(|_| "[REDACTED]"),
+            )
             .finish()
     }
 }
@@ -475,6 +482,7 @@ pub(crate) mod test_support {
             obtained_at: 1_999_996_400,
             refresh_token: Some("refresh-secret".into()),
             scope: Some("a b".into()),
+            client_secret: None,
         }
     }
 }
@@ -507,7 +515,11 @@ mod tests {
         assert!(wrong(open(&key, "MSGRAPH_TOKEN", &altered)).contains("can't be decrypted"));
         assert!(wrong(open(&key, "MSGRAPH_TOKEN", b"UTCPOAT1abc")).contains("truncated"));
         assert!(wrong(open(&key, "MSGRAPH_TOKEN", b"{}")).contains("not a utcp token file"));
-        assert!(!format!("{rec:?}").contains("secret"));
+        let shown = format!("{rec:?}");
+        assert!(
+            !shown.contains("access-secret") && !shown.contains("refresh-secret"),
+            "{shown}"
+        );
     }
 
     #[test]

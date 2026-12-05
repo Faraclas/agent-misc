@@ -116,18 +116,23 @@ type Client = oauth2::basic::BasicClient<
     oauth2::EndpointSet,
 >;
 
-fn client(profile: &Profile, ep: &Endpoints) -> Result<Client> {
-    Ok(
-        oauth2::basic::BasicClient::new(ClientId::new(profile.client_id.clone()))
-            .set_auth_uri_option(ep.authorize.clone().map(AuthUrl::new).transpose()?)
-            .set_device_authorization_url_option(
-                ep.device
-                    .clone()
-                    .map(DeviceAuthorizationUrl::new)
-                    .transpose()?,
-            )
-            .set_token_uri(TokenUrl::new(ep.token.clone())?),
-    )
+/// The OAuth client for `profile`. A client secret goes in the request body (`client_secret_post`,
+/// which every provider we target accepts).
+fn client(profile: &Profile, ep: &Endpoints, secret: Option<&str>) -> Result<Client> {
+    let client = oauth2::basic::BasicClient::new(ClientId::new(profile.client_id.clone()))
+        .set_auth_uri_option(ep.authorize.clone().map(AuthUrl::new).transpose()?)
+        .set_device_authorization_url_option(
+            ep.device
+                .clone()
+                .map(DeviceAuthorizationUrl::new)
+                .transpose()?,
+        )
+        .set_token_uri(TokenUrl::new(ep.token.clone())?)
+        .set_auth_type(oauth2::AuthType::RequestBody);
+    Ok(match secret {
+        Some(secret) => client.set_client_secret(oauth2::ClientSecret::new(secret.to_string())),
+        None => client,
+    })
 }
 
 fn scopes(profile: &Profile) -> impl Iterator<Item = Scope> + '_ {
@@ -143,6 +148,7 @@ fn record_from(
     profile: &Profile,
     token_url: &str,
     previous_refresh: Option<String>,
+    client_secret: Option<String>,
 ) -> Result<TokenRecord> {
     if *response.token_type() != BasicTokenType::Bearer {
         bail!(
@@ -171,6 +177,7 @@ fn record_from(
                 .collect::<Vec<_>>()
                 .join(" ")
         }),
+        client_secret,
     })
 }
 
@@ -240,15 +247,22 @@ pub async fn refresh(
         token: record.token_url.clone(),
         device: None,
     };
-    let client = client(profile, &ep).map_err(|e| TokenError::Other(e.to_string()))?;
+    let client = client(profile, &ep, record.client_secret.as_deref())
+        .map_err(|e| TokenError::Other(e.to_string()))?;
     let response = client
         .exchange_refresh_token(&RefreshToken::new(refresh_token.clone()))
         .add_scopes(scopes(profile))
         .request_async(http)
         .await
         .map_err(token_error::<_, BasicErrorResponseType>)?;
-    record_from(&response, profile, &record.token_url, Some(refresh_token))
-        .map_err(|e| TokenError::Other(e.to_string()))
+    record_from(
+        &response,
+        profile,
+        &record.token_url,
+        Some(refresh_token),
+        record.client_secret.clone(),
+    )
+    .map_err(|e| TokenError::Other(e.to_string()))
 }
 
 /// Entra and Google add a ready-made instruction to the device authorization answer.
@@ -265,6 +279,7 @@ pub async fn login_device(
     http: &reqwest::Client,
     profile: &Profile,
     ep: &Endpoints,
+    secret: Option<String>,
     say: &(dyn Fn(&str) + Sync),
 ) -> Result<TokenRecord> {
     if ep.device.is_none() {
@@ -273,7 +288,7 @@ pub async fn login_device(
              or sign in with the browser"
         );
     }
-    let client = client(profile, ep)?;
+    let client = client(profile, ep, secret.as_deref())?;
     let details: oauth2::DeviceAuthorizationResponse<DeviceFields> = client
         .exchange_device_code()?
         .add_scopes(scopes(profile))
@@ -298,7 +313,7 @@ pub async fn login_device(
         .request_async(http, tokio::time::sleep, None)
         .await
         .map_err(|e| anyhow!("sign-in did not complete: {}", token_error(e)))?;
-    record_from(&response, profile, &ep.token, None)
+    record_from(&response, profile, &ep.token, None, secret)
 }
 
 /// Signs in in a browser: listens on the loopback redirect, has `open` show the sign-in page, and
@@ -307,6 +322,7 @@ pub async fn login_browser(
     http: &reqwest::Client,
     profile: &Profile,
     ep: &Endpoints,
+    secret: Option<String>,
     open: &(dyn Fn(&str) + Sync),
     timeout: Duration,
 ) -> Result<TokenRecord> {
@@ -319,7 +335,7 @@ pub async fn login_browser(
     let redirect = parse_redirect(profile.redirect_uri())?;
     let listeners = Listeners::bind(&redirect.host, profile.redirect_port.unwrap_or(0)).await?;
     let redirect_uri = redirect.uri(listeners.port);
-    let client = client(profile, ep)?;
+    let client = client(profile, ep, secret.as_deref())?;
     let (challenge, verifier) = PkceCodeChallenge::new_random_sha256();
     let redirect_url = RedirectUrl::new(redirect_uri.clone())?;
     let mut request = client
@@ -347,7 +363,7 @@ pub async fn login_browser(
         .request_async(http)
         .await
         .map_err(|e| anyhow!("the code exchange failed: {}", token_error(e)))?;
-    record_from(&response, profile, &ep.token, None)
+    record_from(&response, profile, &ep.token, None, secret)
 }
 
 /// The loopback listeners for one sign-in: `127.0.0.1` and, for `localhost`, `[::1]` on the same

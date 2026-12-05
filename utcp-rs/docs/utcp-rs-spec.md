@@ -485,7 +485,9 @@ redirect-URI documentation, RFC 8252 and RFC 9700.
   `issuer` (OIDC discovery, then RFC 8414) or `authorize_url` / `token_url` / `device_authorization_url`, each
   winning over the discovered one; `client_id`; `scopes`; `flow` (`browser`, default, or `device-code`);
   `redirect_uri` (`http://localhost`, `http://127.0.0.1` or `http://[::1]`, with an optional path; no port);
-  `redirect_port`; `login_hint`. Unknown keys, http endpoints other than loopback, and a non-loopback redirect are
+  `redirect_port`; `login_hint`; `client_secret` (`"ask"` or `"${VAR}"`, never a literal; for providers that
+  want one from desktop clients: Google's token endpoint answers "invalid_request: client_secret is missing."
+  without it, measured 2026-12-04). Unknown keys, http endpoints other than loopback, and a non-loopback redirect are
   refused. utcp ships no profiles and no client IDs, and restricts none.
 - **Sign-in (`flow.rs`, the `oauth2` crate over utcp's `reqwest` with redirects off):**
   - Browser: PKCE S256, `state`, and a one-sign-in listener on `127.0.0.1` (and `[::1]` on the same port for
@@ -498,6 +500,10 @@ redirect-URI documentation, RFC 8252 and RFC 9700.
     and `user_code`, then polls at `interval` (`slow_down` adds 5 s); any other error ends it.
   - Only bearer tokens are accepted. A server's error is reported as its code and the first line of its
     description (Entra's run on with trace ids); no token or code ever appears in an error or output.
+  - A client secret is sent in the request body (`client_secret_post`). It is resolved before the sign-in starts:
+    `"ask"` through a hidden prompt (the CLI reads keys with echo off via `crossterm`, or one line from a piped
+    stdin), `"${VAR}"` from the secret sources; a missing one fails before the browser opens. It is stored in the
+    token record (`client_secret`, encrypted with the rest) for refreshes and never shown.
 - **Storage (`store.rs`):** one file per profile, `MAGIC "UTCPOAT1" || 12-byte random nonce || ciphertext`, the
   ChaCha20-Poly1305 (`ring`) seal of a JSON record: the profile's binding (a hash of issuer, endpoints, client and
   sorted scopes), the token endpoint, access token, expiry, issue time, refresh token and granted `scope`. The

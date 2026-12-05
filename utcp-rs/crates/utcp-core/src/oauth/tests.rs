@@ -29,6 +29,8 @@ struct Idp {
     last_redirect_uri: Option<String>,
     last_login_hint: Option<String>,
     refresh_delay_ms: u64,
+    /// Like Google: the token endpoint wants this client secret (in the request body).
+    require_secret: Option<String>,
 }
 
 type Shared = Arc<Mutex<Idp>>;
@@ -127,7 +129,14 @@ async fn token(State(shared): State<Shared>, Form(f): Form<HashMap<String, Strin
         f["client_id"], "test-client",
         "a public client sends its id"
     );
-    assert!(!f.contains_key("client_secret"));
+    match &idp.require_secret {
+        None => assert!(!f.contains_key("client_secret")),
+        Some(want) => {
+            if f.get("client_secret") != Some(want) {
+                return oauth_error("invalid_request", "client_secret is missing.");
+            }
+        }
+    }
     match f["grant_type"].as_str() {
         "authorization_code" => {
             let Some((challenge, redirect)) = idp.codes.remove(&f["code"]) else {
@@ -229,6 +238,10 @@ fn browser(url: &str) {
 
 fn quiet(_: &str) {}
 
+fn no_secret(_: &str) -> Result<String> {
+    panic!("this profile has no client secret")
+}
+
 fn names(list: &[&str]) -> BTreeSet<String> {
     list.iter().map(|s| s.to_string()).collect()
 }
@@ -271,7 +284,7 @@ fn expire(record: &mut TokenRecord) {
 #[tokio::test]
 async fn a_browser_sign_in_gives_calls_a_token_without_asking_again() {
     let s = setup(|_| {}).await;
-    let sign_in = login(&s.paths, "API_TOKEN", None, &browser, &quiet)
+    let sign_in = login(&s.paths, "API_TOKEN", None, &browser, &quiet, &no_secret)
         .await
         .unwrap();
     assert!(sign_in.refresh_token);
@@ -316,7 +329,7 @@ async fn a_browser_sign_in_gives_calls_a_token_without_asking_again() {
 #[tokio::test]
 async fn an_expiring_token_is_refreshed_and_the_rotated_refresh_token_saved() {
     let s = setup(|_| {}).await;
-    login(&s.paths, "API_TOKEN", None, &browser, &quiet)
+    login(&s.paths, "API_TOKEN", None, &browser, &quiet, &no_secret)
         .await
         .unwrap();
     edit_record(&s, expire);
@@ -337,7 +350,7 @@ async fn an_expiring_token_is_refreshed_and_the_rotated_refresh_token_saved() {
 #[tokio::test]
 async fn concurrent_calls_refresh_once() {
     let s = setup(|idp| idp.refresh_delay_ms = 200).await;
-    login(&s.paths, "API_TOKEN", None, &browser, &quiet)
+    login(&s.paths, "API_TOKEN", None, &browser, &quiet, &no_secret)
         .await
         .unwrap();
     edit_record(&s, expire);
@@ -355,7 +368,7 @@ async fn concurrent_calls_refresh_once() {
 #[tokio::test]
 async fn refreshes_in_two_processes_take_turns_on_the_lock_file() {
     let s = setup(|idp| idp.refresh_delay_ms = 200).await;
-    login(&s.paths, "API_TOKEN", None, &browser, &quiet)
+    login(&s.paths, "API_TOKEN", None, &browser, &quiet, &no_secret)
         .await
         .unwrap();
     edit_record(&s, expire);
@@ -378,7 +391,7 @@ async fn refreshes_in_two_processes_take_turns_on_the_lock_file() {
 #[tokio::test]
 async fn a_revoked_sign_in_says_to_sign_in_again() {
     let s = setup(|_| {}).await;
-    login(&s.paths, "API_TOKEN", None, &browser, &quiet)
+    login(&s.paths, "API_TOKEN", None, &browser, &quiet, &no_secret)
         .await
         .unwrap();
     s.idp.lock().unwrap().live_refresh.clear();
@@ -394,7 +407,7 @@ async fn a_revoked_sign_in_says_to_sign_in_again() {
 #[tokio::test]
 async fn without_a_refresh_token_an_expired_sign_in_names_offline_access() {
     let s = setup(|idp| idp.no_refresh_token = true).await;
-    let sign_in = login(&s.paths, "API_TOKEN", None, &browser, &quiet)
+    let sign_in = login(&s.paths, "API_TOKEN", None, &browser, &quiet, &no_secret)
         .await
         .unwrap();
     assert!(!sign_in.refresh_token);
@@ -413,7 +426,7 @@ async fn without_a_refresh_token_an_expired_sign_in_names_offline_access() {
 #[tokio::test]
 async fn a_token_without_a_lifetime_is_used_until_refreshed_by_hand() {
     let s = setup(|idp| idp.expires_in = None).await;
-    let sign_in = login(&s.paths, "API_TOKEN", None, &browser, &quiet)
+    let sign_in = login(&s.paths, "API_TOKEN", None, &browser, &quiet, &no_secret)
         .await
         .unwrap();
     assert_eq!(sign_in.expires_at, None);
@@ -427,7 +440,7 @@ async fn a_token_without_a_lifetime_is_used_until_refreshed_by_hand() {
 async fn a_changed_profile_or_a_logout_stops_the_old_token() {
     let s = setup(|_| {}).await;
     assert!(err_text(token_for(&s).await).contains("not signed in"));
-    login(&s.paths, "API_TOKEN", None, &browser, &quiet)
+    login(&s.paths, "API_TOKEN", None, &browser, &quiet, &no_secret)
         .await
         .unwrap();
     assert_eq!(token_for(&s).await.unwrap(), "access-2");
@@ -441,7 +454,7 @@ async fn a_changed_profile_or_a_logout_stops_the_old_token() {
         "{err}"
     );
 
-    login(&s.paths, "API_TOKEN", None, &browser, &quiet)
+    login(&s.paths, "API_TOKEN", None, &browser, &quiet, &no_secret)
         .await
         .unwrap();
     assert_eq!(token_for(&s).await.unwrap(), "access-4");
@@ -468,6 +481,7 @@ async fn a_device_code_sign_in_prints_the_servers_instructions() {
         Some(Flow::DeviceCode),
         &no_browser,
         &say,
+        &no_secret,
     )
     .await
     .unwrap();
@@ -508,7 +522,7 @@ async fn the_loopback_ignores_answers_without_this_sign_ins_state() {
             assert!(r.text().await.unwrap().contains("You can close this tab"));
         });
     };
-    login(&s.paths, "API_TOKEN", None, &open, &quiet)
+    login(&s.paths, "API_TOKEN", None, &open, &quiet, &no_secret)
         .await
         .unwrap();
     assert_eq!(token_for(&s).await.unwrap(), "access-2");
@@ -517,7 +531,7 @@ async fn the_loopback_ignores_answers_without_this_sign_ins_state() {
 #[tokio::test]
 async fn a_refused_sign_in_reports_the_servers_reason() {
     let s = setup(|idp| idp.deny = true).await;
-    let err = err_text(login(&s.paths, "API_TOKEN", None, &browser, &quiet).await);
+    let err = err_text(login(&s.paths, "API_TOKEN", None, &browser, &quiet, &no_secret).await);
     assert!(
         err.contains("sign-in was refused (access_denied: The user declined.)"),
         "{err}"
@@ -534,7 +548,7 @@ async fn a_redirect_on_127_0_0_1_with_a_path_listens_there() {
         format!("{text}redirect_uri = \"http://127.0.0.1/callback\"\n"),
     )
     .unwrap();
-    login(&s.paths, "API_TOKEN", None, &browser, &quiet)
+    login(&s.paths, "API_TOKEN", None, &browser, &quiet, &no_secret)
         .await
         .unwrap();
     let redirect = s.idp.lock().unwrap().last_redirect_uri.clone().unwrap();
@@ -581,12 +595,19 @@ async fn a_profile_named_for_the_manual_wins_over_the_shared_one() {
         format!("{text}\n[profiles.ONENOTE_API_TOKEN]{own}"),
     )
     .unwrap();
-    login(&s.paths, "API_TOKEN", None, &browser, &quiet)
+    login(&s.paths, "API_TOKEN", None, &browser, &quiet, &no_secret)
         .await
         .unwrap();
-    login(&s.paths, "ONENOTE_API_TOKEN", None, &browser, &quiet)
-        .await
-        .unwrap();
+    login(
+        &s.paths,
+        "ONENOTE_API_TOKEN",
+        None,
+        &browser,
+        &quiet,
+        &no_secret,
+    )
+    .await
+    .unwrap();
     let token = |manual: &'static str| {
         let paths = s.paths.clone();
         async move {
@@ -603,6 +624,72 @@ async fn a_profile_named_for_the_manual_wins_over_the_shared_one() {
         token("mail").await,
         [("API_TOKEN".to_string(), "access-2".to_string())]
     );
+}
+
+/// Google wants the client secret even from a desktop client (measured live 2026-12-04:
+/// "invalid_request: client_secret is missing."). `client_secret = "ask"` asks for it at sign-in, and
+/// the token file keeps it (encrypted) for refreshes.
+#[tokio::test]
+async fn a_client_secret_is_asked_once_and_kept_for_refreshes() {
+    let s = setup(|idp| idp.require_secret = Some("s3cret-value".into())).await;
+    let err = err_text(login(&s.paths, "API_TOKEN", None, &browser, &quiet, &no_secret).await);
+    assert!(err.contains("client_secret is missing"), "{err}");
+
+    let text = std::fs::read_to_string(s.paths.oauth_file()).unwrap();
+    std::fs::write(
+        s.paths.oauth_file(),
+        format!("{text}client_secret = \"ask\"\n"),
+    )
+    .unwrap();
+    let asked = Arc::new(Mutex::new(Vec::<String>::new()));
+    let asked2 = asked.clone();
+    let ask = move |prompt: &str| -> Result<String> {
+        asked2.lock().unwrap().push(prompt.to_string());
+        Ok("  s3cret-value\n".to_string())
+    };
+    login(&s.paths, "API_TOKEN", None, &browser, &quiet, &ask)
+        .await
+        .unwrap();
+    assert_eq!(*asked.lock().unwrap(), ["Client secret for API_TOKEN"]);
+    let sealed = std::fs::read(store::token_path(&s.paths.oauth_dir(), "API_TOKEN")).unwrap();
+    assert!(!String::from_utf8_lossy(&sealed).contains("s3cret"));
+
+    // A refresh sends it again from the token file: no prompt. (The refused first attempt used up
+    // one of the mock's numbers: code 1, then code 2 and access 3 at sign-in, access 4 now.)
+    edit_record(&s, expire);
+    assert_eq!(token_for(&s).await.unwrap(), "access-4");
+    let shown = serde_json::to_string(&status(&s.paths, None).await.unwrap()).unwrap();
+    assert!(!shown.contains("s3cret"), "{shown}");
+
+    // An empty answer is refused before anything is sent.
+    let empty = |_: &str| -> Result<String> { Ok("\n".into()) };
+    let err = err_text(login(&s.paths, "API_TOKEN", None, &browser, &quiet, &empty).await);
+    assert!(err.contains("no client secret was entered"), "{err}");
+}
+
+#[tokio::test]
+async fn a_client_secret_can_come_from_the_secret_sources() {
+    let s = setup(|idp| idp.require_secret = Some("s3cret-value".into())).await;
+    let text = std::fs::read_to_string(s.paths.oauth_file()).unwrap();
+    std::fs::write(
+        s.paths.oauth_file(),
+        format!("{text}client_secret = \"${{TEST_OAUTH_CLIENT_SECRET}}\"\n"),
+    )
+    .unwrap();
+    // Not set anywhere: fails before the browser opens.
+    let never = |_: &str| panic!("no browser before the secret is found");
+    let err = err_text(login(&s.paths, "API_TOKEN", None, &never, &quiet, &no_secret).await);
+    assert!(
+        err.contains("${TEST_OAUTH_CLIENT_SECRET}") && err.contains("not set"),
+        "{err}"
+    );
+
+    std::fs::write(&s.paths.env_file, "TEST_OAUTH_CLIENT_SECRET=s3cret-value\n").unwrap();
+    login(&s.paths, "API_TOKEN", None, &browser, &quiet, &no_secret)
+        .await
+        .unwrap();
+    edit_record(&s, expire);
+    assert_eq!(token_for(&s).await.unwrap(), "access-3");
 }
 
 #[test]

@@ -2774,6 +2774,43 @@ fn build_tokio_runtime() -> Result<tokio::runtime::Runtime> {
         .context("Failed to initialize Tokio runtime")
 }
 
+/// Reads a secret without showing it: in a terminal key by key with echo off (Enter ends it, Ctrl+C
+/// cancels), otherwise one line from stdin (`printf '%s\n' "$SECRET" | utcp auth login NAME`).
+fn read_hidden(prompt: &str) -> Result<String> {
+    use crossterm::event::{read, Event, KeyCode, KeyEventKind, KeyModifiers};
+    use std::io::{IsTerminal, Write};
+    if !std::io::stdin().is_terminal() {
+        let mut line = String::new();
+        std::io::stdin().read_line(&mut line)?;
+        return Ok(line.trim_end_matches(['\r', '\n']).to_string());
+    }
+    eprint!("{prompt} (not shown): ");
+    std::io::stderr().flush()?;
+    crossterm::terminal::enable_raw_mode()?;
+    let mut secret = String::new();
+    let outcome = loop {
+        match read() {
+            Ok(Event::Key(key)) if key.kind != KeyEventKind::Release => match key.code {
+                KeyCode::Enter => break Ok(()),
+                KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                    break Err(anyhow::anyhow!("cancelled"))
+                }
+                KeyCode::Backspace => {
+                    secret.pop();
+                }
+                KeyCode::Char(c) => secret.push(c),
+                _ => {}
+            },
+            Ok(Event::Paste(text)) => secret.push_str(&text),
+            Ok(_) => {}
+            Err(e) => break Err(e.into()),
+        }
+    };
+    let _ = crossterm::terminal::disable_raw_mode();
+    eprintln!();
+    outcome.map(|()| secret)
+}
+
 /// `utcp auth`: runs in this process (a sign-in needs this terminal and browser). The daemon sees a
 /// new sign-in, refresh or logout by the token file changing.
 fn run_auth(paths: &UtcpPaths, action: AuthAction) -> Result<()> {
@@ -2818,8 +2855,10 @@ fn run_auth(paths: &UtcpPaths, action: AuthAction) -> Result<()> {
                 eprintln!("{message}");
                 eprintln!("Waiting for the sign-in to finish (Ctrl+C to cancel)...");
             };
-            let signed =
-                block_on_interruptible(&rt, oauth::login(paths, &name, flow, &open, &say))??;
+            let signed = block_on_interruptible(
+                &rt,
+                oauth::login(paths, &name, flow, &open, &say, &read_hidden),
+            )??;
             println!(
                 "Signed in {name}: access token {}, {}.",
                 when(&signed),

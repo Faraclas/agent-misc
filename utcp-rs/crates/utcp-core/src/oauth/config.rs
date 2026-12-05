@@ -55,6 +55,19 @@ pub struct Profile {
     pub redirect_port: Option<u16>,
     /// Sent as `login_hint`, so the sign-in page can preselect the account.
     pub login_hint: Option<String>,
+    /// For providers that want a client secret even from a desktop client (Google): `"ask"` (`auth
+    /// login` asks for it, hidden) or `"${VAR}"` (from the secret sources). Never the secret itself.
+    /// The secret used at sign-in is kept in the encrypted token file for refreshes.
+    pub client_secret: Option<String>,
+}
+
+/// Where a profile's client secret comes from at sign-in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ClientSecretSource {
+    /// `utcp auth login` asks for it on the terminal, without showing it.
+    Ask,
+    /// A variable from utcp's secret sources (`.env`, the secrets command, the environment).
+    Var(String),
 }
 
 pub const DEFAULT_REDIRECT_URI: &str = "http://localhost";
@@ -82,6 +95,27 @@ impl Profile {
         self.redirect_uri.as_deref().unwrap_or(DEFAULT_REDIRECT_URI)
     }
 
+    /// `None` for a public client without a secret.
+    pub fn client_secret_source(&self) -> Result<Option<ClientSecretSource>> {
+        let Some(value) = self.client_secret.as_deref() else {
+            return Ok(None);
+        };
+        if value == "ask" {
+            return Ok(Some(ClientSecretSource::Ask));
+        }
+        match value
+            .strip_prefix("${")
+            .and_then(|rest| rest.strip_suffix('}'))
+            .filter(|name| is_var_name(name))
+        {
+            Some(name) => Ok(Some(ClientSecretSource::Var(name.to_string()))),
+            None => bail!(
+                "`client_secret` must be \"ask\" or \"${{VAR}}\", never the secret itself (oauth.toml \
+                 is configuration, not a secret store)"
+            ),
+        }
+    }
+
     fn check(&self, name: &str) -> Result<()> {
         if self.client_id.trim().is_empty() {
             bail!("profile {name}: `client_id` is empty");
@@ -101,6 +135,8 @@ impl Profile {
         }
         parse_redirect(self.redirect_uri())
             .with_context(|| format!("profile {name}: `redirect_uri`"))?;
+        self.client_secret_source()
+            .with_context(|| format!("profile {name}"))?;
         Ok(())
     }
 }
@@ -322,6 +358,14 @@ mod tests {
             ),
             ("store = \"key-file\"\n".to_string(), "key_file"),
             ("store = \"plaintext\"\n".to_string(), "unknown variant"),
+            (
+                format!("{base}client_secret = \"GOCSPX-abc\"\n"),
+                "never the secret itself",
+            ),
+            (
+                format!("{base}client_secret = \"${{1BAD}}\"\n"),
+                "never the secret itself",
+            ),
         ];
         for (text, want) in cases {
             let err = format!("{:#}", OAuthConfig::parse(&text).unwrap_err());
@@ -329,6 +373,20 @@ mod tests {
         }
         // A local test server may use http.
         OAuthConfig::parse(&base.replace("https://a/t", "http://127.0.0.1:9/t")).unwrap();
+        for (value, want) in [
+            ("ask", ClientSecretSource::Ask),
+            (
+                "${GOOGLE_SECRET}",
+                ClientSecretSource::Var("GOOGLE_SECRET".into()),
+            ),
+        ] {
+            let config =
+                OAuthConfig::parse(&format!("{base}client_secret = \"{value}\"\n")).unwrap();
+            assert_eq!(
+                config.profiles["X"].client_secret_source().unwrap(),
+                Some(want)
+            );
+        }
     }
 
     #[test]
