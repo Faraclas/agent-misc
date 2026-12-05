@@ -45,6 +45,9 @@ Staged manuals are being tested, not active: use them (`--staged`) only when the
   plus those in `next_page`. Fetch more only when you need them, and say so when you stop early.
 - **Files:** a file answer is `{"type": "file", "path": ...}` (`--out <path>` picks the place). To upload, pass
   `{"file": "<path>"}` where the schema takes the body.
+- **Approvals:** some servers ask before acting; the user's settings decide who answers, often a dialog the user
+  sees. Exit status 3 with `{"approval_required": ...}` means you answer: ask the user if unsure, then run the same
+  call with `--approve <choice>`. After `Not approved: ...`, don't retry or work around it.
 
 ## 3. Several Calls at Once
 

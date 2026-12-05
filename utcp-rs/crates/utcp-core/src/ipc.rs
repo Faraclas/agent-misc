@@ -98,6 +98,13 @@ pub enum IpcCommand {
         caller_env: HashMap<String, String>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         staged: bool,
+        /// `--approve <choice>`: the agent's answer to the server's approval question (the
+        /// `approvals` feature).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        approve: Option<String>,
+        /// `--approval-wait`: seconds, or `forever` (the `approvals` feature).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        approval_wait: Option<String>,
     },
     Batch {
         items: Vec<BatchRequestItem>,
@@ -199,7 +206,7 @@ pub struct DaemonStatusInfo {
 
 /// What this build's daemon honors that older daemons silently ignore: `where` (`--where`) and
 /// `search_staged` (`search --staged`).
-pub const DAEMON_FEATURES: &[&str] = &["where", "search_staged"];
+pub const DAEMON_FEATURES: &[&str] = &["where", "search_staged", "approvals"];
 
 /// Refuses when the running daemon is too old to honor `feature`; it would answer as if the
 /// request lacked it. Ok when no daemon runs (the call then goes direct).
@@ -758,6 +765,7 @@ impl DaemonServerState {
                         status: "OK".into(),
                         latency_ms: started.elapsed().as_secs_f64() * 1000.0,
                         detail: None,
+                        approval: None,
                     },
                     force_log,
                 )
@@ -798,6 +806,7 @@ impl DaemonServerState {
                         status: format!("{} hits", results.len()),
                         latency_ms: started.elapsed().as_secs_f64() * 1000.0,
                         detail: crate::activity::unknown_words_detail(&outcome.unknown_words),
+                        approval: None,
                     },
                     force_log,
                 )
@@ -832,6 +841,7 @@ impl DaemonServerState {
                                 status: "OK".into(),
                                 latency_ms: started.elapsed().as_secs_f64() * 1000.0,
                                 detail: None,
+                                approval: None,
                             },
                             force_log,
                         )
@@ -853,6 +863,7 @@ impl DaemonServerState {
                 filters,
                 caller_env,
                 staged,
+                ..
             } => {
                 self.refresh_env_if_modified().await;
                 if !caller_env.is_empty() {
@@ -945,6 +956,7 @@ impl DaemonServerState {
                                 status: "OK".into(),
                                 latency_ms,
                                 detail: None,
+                                approval: crate::activity::approvals_taken(),
                             },
                             force_log,
                         )
@@ -970,6 +982,7 @@ impl DaemonServerState {
                                 status: "ERR".into(),
                                 latency_ms,
                                 detail: Some(detail),
+                                approval: crate::activity::approvals_taken(),
                             },
                             force_log,
                         )
@@ -1082,6 +1095,7 @@ impl DaemonServerState {
                         status,
                         latency_ms: started.elapsed().as_secs_f64() * 1000.0,
                         detail,
+                        approval: crate::activity::approvals_taken(),
                     },
                     force_log,
                 )
@@ -1215,6 +1229,7 @@ impl DaemonServerState {
                     status: if outcome.is_ok() { "OK" } else { "ERR" }.into(),
                     latency_ms: started.elapsed().as_secs_f64() * 1000.0,
                     detail,
+                    approval: crate::activity::approvals_taken(),
                 },
                 force_log,
             )
@@ -1343,8 +1358,20 @@ where
         IpcCommand::Call { .. } | IpcCommand::Batch { .. }
     ) {
         return crate::ipc_files::serve_call(reader, writer, |conn| async move {
-            let caller = req.caller.clone();
-            crate::call_context::with_caller(&caller, state.handle_request(req, Some(conn))).await
+            let mut request = crate::call_context::Request::new(&req.caller);
+            if let IpcCommand::Call {
+                approve,
+                approval_wait,
+                ..
+            } = &req.command
+            {
+                request.approve = approve.clone();
+                request.approval_wait = approval_wait
+                    .as_deref()
+                    .and_then(|w| crate::approvals::parse_wait(w).ok());
+            }
+            request.gone = Some(conn.gone());
+            crate::call_context::with_request(request, state.handle_request(req, Some(conn))).await
         })
         .await;
     }
@@ -1405,8 +1432,19 @@ pub fn try_send_ipc_with_files(
             }
             Err(_) => return Ok(None),
         };
-        // Longer than the HTTP stall timeout: a transfer that keeps moving resets both.
-        let _ = stream.set_read_timeout(Some(Duration::from_secs(120)));
+        // Longer than the HTTP stall timeout: a transfer that keeps moving resets both. A call may
+        // also wait for an approval (`approvals.toml`, `--approval-wait`), so it gets that long too.
+        let read_timeout = match &req.command {
+            IpcCommand::Call { approval_wait, .. } => {
+                crate::approvals::call_wait(paths, approval_wait.as_deref())
+                    .map(|w| w.max(Duration::from_secs(120)))
+            }
+            IpcCommand::Batch { .. } => {
+                crate::approvals::call_wait(paths, None).map(|w| w.max(Duration::from_secs(120)))
+            }
+            _ => Some(Duration::from_secs(120)),
+        };
+        let _ = stream.set_read_timeout(read_timeout);
         let _ = stream.set_write_timeout(Some(Duration::from_secs(120)));
         Ok(Some(crate::ipc_files::exchange(
             &mut stream,

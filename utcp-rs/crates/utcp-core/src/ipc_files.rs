@@ -99,6 +99,16 @@ pub(crate) struct ConnFiles {
     out_tx: mpsc::Sender<OutFrame>,
     next_id: AtomicU32,
     shared: Arc<Mutex<ConnShared>>,
+    /// Becomes `true` when the caller hung up.
+    gone: tokio::sync::watch::Receiver<bool>,
+}
+
+impl ConnFiles {
+    /// Watches for the caller hanging up (a killed `utcp call`), so a call waiting for an
+    /// approval stops waiting.
+    pub(crate) fn gone(&self) -> tokio::sync::watch::Receiver<bool> {
+        self.gone.clone()
+    }
 }
 
 const HUNG_UP: &str = "the utcp process that made this call stopped (it hung up)";
@@ -231,7 +241,16 @@ impl CallerFiles for ConnFiles {
 }
 
 /// Reads what the caller sends after its request: upload replies and bytes, and cancels.
-async fn conn_reader<R: AsyncRead + Unpin>(mut reader: R, shared: Arc<Mutex<ConnShared>>) {
+async fn conn_reader<R: AsyncRead + Unpin>(
+    mut reader: R,
+    shared: Arc<Mutex<ConnShared>>,
+    gone: tokio::sync::watch::Sender<bool>,
+) {
+    read_frames(&mut reader, &shared).await;
+    let _ = gone.send(true);
+}
+
+async fn read_frames<R: AsyncRead + Unpin>(mut reader: R, shared: &Arc<Mutex<ConnShared>>) {
     let mut len_buf = [0u8; 4];
     loop {
         if reader.read_exact(&mut len_buf).await.is_err() {
@@ -358,12 +377,14 @@ where
 {
     let (out_tx, out_rx) = mpsc::channel(32);
     let shared = Arc::new(Mutex::new(ConnShared::default()));
+    let (gone_tx, gone_rx) = tokio::sync::watch::channel(false);
     let writer_task = tokio::spawn(conn_writer(writer, out_rx));
-    let reader_task = tokio::spawn(conn_reader(reader, shared.clone()));
+    let reader_task = tokio::spawn(conn_reader(reader, shared.clone(), gone_tx));
     let conn = Arc::new(ConnFiles {
         out_tx: out_tx.clone(),
         next_id: AtomicU32::new(0),
         shared,
+        gone: gone_rx,
     });
     let resp = handle(conn.clone()).await;
     drop(conn);

@@ -4033,7 +4033,7 @@ async fn where_keeps_the_matching_list_items() {
             assert_eq!(status["version"], env!("CARGO_PKG_VERSION"), "{status}");
             assert_eq!(
                 status["features"],
-                json!(["where", "search_staged"]),
+                json!(["where", "search_staged", "approvals"]),
                 "{status}"
             );
             let text = run_ok(&env, &["daemon", "status"]);

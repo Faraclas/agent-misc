@@ -410,6 +410,50 @@ key_file = "/run/secrets/utcp-oauth-key"   # created (mode 600) at the first sig
 Agents may run `utcp auth status`, but signing in is for the user: an agent should ask the user to run
 `utcp auth login <NAME>`.
 
+### Approvals (`approvals.toml`)
+
+Some MCP servers ask before they run a tool. Google's Workspace servers on their full `/mcp/v1` endpoints ask "Allow
+utcp (Zed) to use send_message?" before sending mail, reading data other people own, or deleting. utcp answers the
+way you set it up per manual or tool in `~/.config/utcp/approvals.toml` (`%APPDATA%\utcp\config\approvals.toml` on
+Windows). Without the file, every question opens a dialog.
+
+```toml
+default = "ask"                                  # when no rule matches
+
+[rules]                                          # tool, manual, or prefix*; the most specific wins
+"google_*" = "ask"
+"google_calendar.create_event" = "allow-once"
+"google_drive.trash_file" = "deny"
+"google_gmail.send_message" = { ask = "command" } # ask through [ask] command instead of the dialog
+"viper_*" = "agent"
+
+[ask]
+timeout_secs = 120                               # no answer by then: nothing is done; 0 waits forever
+# via = "command"                                # ask through a program instead of a dialog
+# command = ["/home/me/bin/approve-on-phone"]    # gets the question as JSON, prints the choice
+
+[agent]
+choices = ["ALLOW_ONCE", "DENY_ONCE"]            # what an agent may answer
+```
+
+| Rule | Who answers | What happens |
+| --- | --- | --- |
+| `ask` | you | a dialog (zenity or kdialog on Linux, a small window on Windows) shows the server, the tool, what it is about to do, and one button per choice; closing it or no answer in time does nothing |
+| `allow-once` | utcp | allows this one time; never picks a lasting "Always allow" |
+| `deny` | utcp | "Don't allow" |
+| `agent` | the calling agent | the call ends with exit status 3 and the question as JSON; the agent repeats it with `--approve <choice>` |
+
+- The dialog appears where the call runs: the daemon's (it uses your session's display) or, with `--direct`, the
+  `utcp` process's. Without a display, the call fails and names the rule to set.
+- "Always allow" buttons are lasting grants the server keeps (Google: 90 days, and you can't revoke them). They read
+  `(kept by the server)`. An agent gets them only if you add them to `[agent] choices`.
+- One call can wait longer: `utcp call ... --approval-wait 600` or `--approval-wait forever`.
+- Each decision is in the call's activity entry (`utcp log recent --json`: `approval`, with who decided).
+- A rule decides who answers; the server still decides when to ask, and an administrator's block still holds.
+- Google's limits measured 2026-12-05: a list read (`list_events`, `list_calendars`) that would include an item
+  someone else owns refuses as a whole ("restricted by DLP or grounding policies") and never asks, not even after
+  "Always allow for this owner". Read such items one at a time (`get_event`), which asks.
+
 ### MCP Servers in Containers
 
 Many MCP servers ship as container images. That lets you try one without installing its runtime. Use `podman` or
@@ -718,7 +762,11 @@ example `npx -y @modelcontextprotocol/server-everything`) to see why.
    | `MCP server 'x' was stopped on request` | Someone ran `stop-server` or `restart-server` during the call. | Call again. |
    | `the MCP server of 'x' now speaks ...; Save it with: utcp refresh x` (with a call's answer) | The server changed protocol since the manual was saved; the call worked anyway. | `utcp refresh x`. |
    | `the MCP server refused the request headers (Header mismatch ...)` | The tool's definition changed (an argument it expects in a header). | `utcp refresh <manual>`, then call again. |
-   | `the MCP server asks for input before it runs this tool (an approval)` | The server wants an approval this utcp can't answer yet. | Nothing was done. Tell the user; approvals come with a later 0.4.0 build. |
+   | `Not approved: the user declined ...` (or `the approval rule`, `the calling agent`) | The MCP server asked before running the tool, and the answer was no (`approvals.toml`, section 3). Nothing was done. | Agents: don't retry or work around it; tell the user. |
+   | `Not approved: not answered in time` / `the dialog was closed` | Nobody answered the approval question. Nothing was done. | Repeat when the user can answer; `--approval-wait <seconds\|forever>` waits longer. |
+   | Exit status 3, `{"approval_required": ...}` on stdout | The tool's approval rule is `agent`: the calling agent answers. | Show the user the `question` if unsure, then repeat the same call with `--approve <one of the choices>`. |
+   | `asks for approval before running ..., and utcp has no display` / `no dialog program` | The rule is `ask`, and the process that makes the call can't show a dialog (no `DISPLAY`/`WAYLAND_DISPLAY`, no zenity or kdialog). | Install zenity, or set a rule (`allow-once`, `deny`, `agent`) or `[ask] via = "command"` in `approvals.toml`. |
+   | `--approve ... works only for tools whose approval rule is agent` | `--approve` was given for a tool the user wants to decide (`ask`) or a rule decides. Nothing was sent. | Call without `--approve`. |
    | `Left out  : tool 'x' left out: ...` (from `import-mcp` or `refresh`) | The server's definition of that tool breaks the MCP spec (an invalid `x-mcp-header`), so utcp can't call it correctly. | Tell the server's maintainers; the other tools work. |
    | `upload refused` or `download stopped` ... `only because of this limit` | The file is larger than `max_upload_mb` or `max_download_mb`, or the setting is `0` (turned off). Nothing was sent or kept. | Agents: tell the user. The user raises the setting in `settings.toml`, or comments it out for no limit (section 2). |
    | `cannot upload <path>` | The file named in `{"file": ...}` does not exist, is not a file, or `offset`/`length` go past its end. | Fix the path (relative paths are relative to the caller's folder). |

@@ -1113,6 +1113,8 @@ impl AppState {
                     filters: Vec::new(),
                     caller_env: manual_caller_env(&self.paths),
                     staged: false,
+                    approve: None,
+                    approval_wait: None,
                 },
             };
             match try_send_ipc_sync(&self.paths, &req) {
@@ -5006,6 +5008,7 @@ mod tests {
             status: if ok { "OK" } else { "ERR" }.into(),
             latency_ms: 12.5,
             detail: detail.map(str::to_string),
+            approval: None,
         }
     }
 

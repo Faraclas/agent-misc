@@ -64,10 +64,14 @@ fn modern_rpc_error(e: &anyhow::Error) -> Option<&Value> {
     })
 }
 
-/// The client capabilities a modern request declares. None yet: utcp answers no server requests
-/// (sampling, roots, elicitation) in this version.
+/// The client capabilities a modern request declares: form elicitation inside a tool call, where
+/// [`crate::approvals`] can answer a server's approval questions; nothing otherwise.
 fn client_capabilities() -> Value {
-    serde_json::json!({})
+    if crate::call_context::approvals_target().is_some() {
+        serde_json::json!({"elicitation": {"form": {}}})
+    } else {
+        serde_json::json!({})
+    }
 }
 
 /// How a modern HTTP request ended.
@@ -1310,22 +1314,16 @@ impl McpTransport {
     }
 
     /// Standard MCP sends exactly one response per request id, so a stdio "stream" is the single
-    /// routed answer delivered as a one-item stream.
+    /// answer delivered as a one-item stream. Awaited here, not in a task of its own, so the call
+    /// keeps its context (caller, approvals).
     async fn mcp_stdio_stream(
         &self,
         prov: &McpProvider,
         params: Value,
     ) -> Result<Box<dyn StreamResult>> {
-        let hint = Era::from_field(prov.protocol.as_deref());
-        let process = self.get_or_create_stdio_process(prov, &hint).await?;
+        let outcome = self.call_with_approvals(prov, params).await;
         let (tx, rx) = tokio::sync::mpsc::channel(1);
-        tokio::spawn(async move {
-            let outcome = process
-                .request("tools/call", params)
-                .await
-                .and_then(finish_call);
-            let _ = tx.send(outcome).await;
-        });
+        let _ = tx.send(outcome).await;
         Ok(crate::transports::stream::boxed_channel_stream(rx, None))
     }
 }
@@ -1446,16 +1444,75 @@ fn parse_tool(tool: &Value, prov: &McpProvider) -> Option<Tool> {
     })
 }
 
-/// A `tools/call` result as the caller gets it. A server that asks for input first (a modern
-/// `input_required` result, such as an approval) gets an error that says so.
+/// A `tools/call` result as the caller gets it: without the modern protocol plumbing.
 fn finish_call(result: Value) -> Result<Value> {
-    if result.get("resultType").and_then(Value::as_str) == Some("input_required") {
-        return Err(anyhow!(
-            "the MCP server asks for input before it runs this tool (an approval), and this utcp \
-             does not answer such questions yet"
-        ));
-    }
     Ok(modern::clean_result(result))
+}
+
+impl McpTransport {
+    /// `tools/call`, answering the server's questions (MCP Multi Round-Trip Requests): a result
+    /// with `resultType: "input_required"` gets its questions decided by [`crate::approvals`], then
+    /// the same call is sent again (same name and arguments, a new JSON-RPC id) with the server's
+    /// `requestState` and the answers as `inputResponses`, at most [`crate::approvals::MAX_ROUNDS`]
+    /// times. A question nobody answered (timeout, closed dialog, the caller went away) ends the
+    /// call without sending anything more; a "no" is sent, then the call fails with it.
+    async fn call_with_approvals(&self, prov: &McpProvider, mut params: Value) -> Result<Value> {
+        use crate::approvals::{self, Answer, Asker};
+        let tool = params["name"].as_str().unwrap_or_default().to_string();
+        let mut declined: Option<anyhow::Error> = None;
+        for round in 0..=approvals::MAX_ROUNDS {
+            let result = self.mcp_request(prov, "tools/call", params.clone()).await?;
+            if result.get("resultType").and_then(Value::as_str) != Some("input_required") {
+                if let Some(err) = declined {
+                    return Err(err);
+                }
+                return finish_call(result);
+            }
+            if round == approvals::MAX_ROUNDS {
+                return Err(anyhow!(
+                    "the MCP server still asked for input after {} answers; nothing was done",
+                    approvals::MAX_ROUNDS
+                ));
+            }
+            let Some((paths, manual, tool_name)) = crate::call_context::approvals_target() else {
+                return Err(anyhow!(
+                    "the MCP server asks for an approval before it runs {tool}, and this call \
+                     can't answer it; nothing was done"
+                ));
+            };
+            let asker = Asker {
+                manual: &manual,
+                tool: &tool_name,
+                server: approvals::server_label(prov.url.as_deref(), &manual),
+            };
+            let questions = approvals::questions(&result)?;
+            let mut responses = serde_json::Map::new();
+            for q in &questions {
+                let decision = approvals::decide(&paths, &asker, q).await?;
+                let refusal = approvals::settle(&asker, &decision);
+                if decision.answer == Answer::Cancel {
+                    return Err(refusal.unwrap_or_else(|| anyhow!("Not approved")));
+                }
+                if let Some(e) = refusal {
+                    declined.get_or_insert(e);
+                }
+                responses.insert(q.key.clone(), approvals::elicit_result(q, &decision.answer));
+            }
+            let obj = params
+                .as_object_mut()
+                .ok_or_else(|| anyhow!("tools/call params are not an object"))?;
+            match result.get("requestState") {
+                Some(state) => obj.insert("requestState".to_string(), state.clone()),
+                None => obj.remove("requestState"),
+            };
+            if questions.is_empty() {
+                obj.remove("inputResponses");
+            } else {
+                obj.insert("inputResponses".to_string(), Value::Object(responses));
+            }
+        }
+        unreachable!("the loop returns by its last round")
+    }
 }
 
 #[async_trait]
@@ -1506,7 +1563,7 @@ impl ClientTransport for McpTransport {
             "arguments": args,
         });
 
-        finish_call(self.mcp_request(mcp_prov, "tools/call", params).await?)
+        self.call_with_approvals(mcp_prov, params).await
     }
 
     async fn call_tool_stream(
@@ -1533,10 +1590,7 @@ impl ClientTransport for McpTransport {
             if let Some(url) = &mcp_prov.url {
                 // A modern answer is one JSON-RPC response, as over stdio.
                 if let Era::Modern(_) = self.http_era(mcp_prov, url).await {
-                    let outcome = self
-                        .mcp_request(mcp_prov, "tools/call", params)
-                        .await
-                        .and_then(finish_call);
+                    let outcome = self.call_with_approvals(mcp_prov, params).await;
                     let (tx, rx) = tokio::sync::mpsc::channel(1);
                     let _ = tx.send(outcome).await;
                     return Ok(crate::transports::stream::boxed_channel_stream(rx, None));

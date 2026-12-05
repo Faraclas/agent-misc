@@ -30,6 +30,16 @@ pub struct ActivityEntry {
     /// Secret-looking environment values are redacted and the text is capped at `MAX_DETAIL_CHARS`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    /// The approval decisions made for this call (MCP servers that ask first): a list of
+    /// `{"who": "dialog" | "command" | "rule" | "agent", "choice", "server", "tool"}`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval: Option<serde_json::Value>,
+}
+
+/// The current request's approval decisions, for its activity entry (`None` when there were none).
+pub fn approvals_taken() -> Option<serde_json::Value> {
+    let taken = crate::call_context::approvals();
+    (!taken.is_empty()).then_some(serde_json::Value::Array(taken))
 }
 
 /// Prefix of a search entry's `detail` that lists the query words no tool has (`utcp log stats` counts them).
@@ -428,6 +438,7 @@ mod tests {
                 status: "200 OK".into(),
                 latency_ms: 1.2,
                 detail: None,
+                approval: None,
             };
             append_activity_entry_with_cap(&paths, &entry, 600).unwrap();
         }
@@ -498,6 +509,7 @@ mod tests {
             status: String::new(),
             latency_ms: 1.0,
             detail: detail.map(String::from),
+            approval: None,
         }
     }
 

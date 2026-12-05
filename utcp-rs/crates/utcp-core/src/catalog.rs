@@ -2590,8 +2590,13 @@ pub async fn execute_loaded_tool(
         .ok_or_else(|| anyhow!("Communication protocol '{}' is not enabled", proto_key))?;
 
     let call_name = format!("{}.{}", provider.name(), entry.name);
+    crate::approvals::check_approve_flag(paths, manual_name, &entry.name)?;
     let (output, transport_notes) = crate::call_context::with_tool(
-        crate::call_context::ToolCall::new(entry.inputs.clone()),
+        crate::call_context::ToolCall::new(entry.inputs.clone()).with_approvals(
+            paths,
+            manual_name,
+            &entry.name,
+        ),
         transport.call_tool_files(&call_name, args, provider.as_ref(), files),
     )
     .await;

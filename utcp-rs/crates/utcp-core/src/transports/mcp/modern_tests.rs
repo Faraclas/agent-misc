@@ -428,6 +428,29 @@ async fn http_legacy_and_dual_servers_are_told_apart_by_the_probe() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn http_server_that_needs_approvals_says_so_outside_a_tool_call() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("log");
+    let server = http_server(&["--modern"], &log);
+    let prov = http("guard", &server.url, Some("2026-07-28"));
+    let transport = McpTransport::new();
+    // No tool scope: no approvals possible, so no elicitation capability is declared.
+    let err = call(&transport, &prov, "guarded", json!({"to": "x"}))
+        .await
+        .unwrap_err();
+    let msg = format!("{err:#}");
+    assert!(
+        msg.contains("needs a client capability") && msg.contains("elicitation"),
+        "{msg}"
+    );
+    let entry = &logged(&log)[0];
+    assert_eq!(
+        modern_meta_of(entry)["io.modelcontextprotocol/clientCapabilities"],
+        json!({})
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn http_server_that_changed_era_is_still_reached_and_the_caller_told() {
     let dir = tempfile::tempdir().unwrap();
 

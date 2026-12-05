@@ -1,5 +1,6 @@
 pub mod activity;
 pub mod answer_list;
+pub mod approvals;
 pub mod arguments;
 pub mod auth;
 pub mod call_context;

@@ -246,6 +246,15 @@ enum Commands {
         /// Call a tool of a staged manual (`utcp stage`), to test it before `utcp promote`
         #[arg(long)]
         staged: bool,
+        /// Answer the server's approval question with this choice (e.g. `ALLOW_ONCE`, `DENY_ONCE`):
+        /// only for tools whose rule in approvals.toml is `agent`, after a call ended with exit
+        /// status 3 and the question
+        #[arg(long, value_name = "CHOICE")]
+        approve: Option<String>,
+        /// How long to wait for the user to answer an approval question: seconds, or `forever`
+        /// (default: [ask] timeout_secs in approvals.toml, 120)
+        #[arg(long, value_name = "SECONDS|forever")]
+        approval_wait: Option<String>,
         /// Save the answer to this file instead of printing it (an existing file is overwritten, like
         /// `curl -o`; a folder keeps the server's file name). `-` writes a file answer's bytes to stdout.
         /// Without it, a file answer goes to your Downloads folder and its path is printed.
@@ -679,6 +688,12 @@ fn main() {
             eprintln!("utcp: {failed}");
             std::process::exit(2);
         }
+        // The server asks the calling agent to approve (rule `agent`): the question on stdout,
+        // exit status 3; the agent repeats the call with `--approve <choice>`.
+        if let Some(question) = utcp_core::approvals::approval_required_in(&format!("{err:#}")) {
+            println!("{question}");
+            std::process::exit(3);
+        }
         eprintln!("Error: {:#}", err);
         std::process::exit(1);
     }
@@ -999,7 +1014,12 @@ fn run_cli() -> Result<()> {
             log,
             staged,
             out,
+            approve,
+            approval_wait,
         } => {
+            if let Some(wait) = approval_wait.as_deref() {
+                utcp_core::approvals::parse_wait(wait)?;
+            }
             if let Some(word) = json_args.as_deref() {
                 if !target.contains('.') && looks_like_tool_name(word) {
                     let registry = UtcpRegistryConfig::load(&paths)?;
@@ -1026,6 +1046,14 @@ fn run_cli() -> Result<()> {
                 if !filters.is_empty() && !dry_run {
                     utcp_core::ipc::require_daemon_feature(&paths, "where", "--where")?;
                 }
+                if approve.is_some() || approval_wait.is_some() {
+                    let flag = if approve.is_some() {
+                        "--approve"
+                    } else {
+                        "--approval-wait"
+                    };
+                    utcp_core::ipc::require_daemon_feature(&paths, "approvals", flag)?;
+                }
                 let req = IpcRequest {
                     caller: caller.clone(),
                     force_log: log,
@@ -1037,6 +1065,8 @@ fn run_cli() -> Result<()> {
                         filters: filters.clone(),
                         caller_env: manual_caller_env(&paths),
                         staged,
+                        approve: approve.clone(),
+                        approval_wait: approval_wait.clone(),
                     },
                 };
                 let mut files = ClientFiles::new(&paths);
@@ -1067,11 +1097,16 @@ fn run_cli() -> Result<()> {
             }
 
             let rt = build_tokio_runtime()?;
+            let mut request = utcp_core::call_context::Request::new(&caller);
+            request.approve = approve.clone();
+            request.approval_wait = approval_wait
+                .as_deref()
+                .map(utcp_core::approvals::parse_wait)
+                .transpose()?;
             let outcome = block_on_interruptible(
                 &rt,
-                utcp_core::call_context::with_caller(
-                    &caller,
-                    call_tool_direct(
+                utcp_core::call_context::with_request(request, async {
+                    let outcome = call_tool_direct(
                         &paths,
                         &target,
                         args,
@@ -1083,8 +1118,11 @@ fn run_cli() -> Result<()> {
                         },
                         staged,
                         out.as_ref(),
-                    ),
-                ),
+                    )
+                    .await;
+                    remember_direct_approvals();
+                    outcome
+                }),
             )?;
             match outcome {
                 Ok(val) => {
@@ -3980,8 +4018,19 @@ fn maybe_log_direct(
         status: status.to_string(),
         latency_ms: started.elapsed().as_secs_f64() * 1000.0,
         detail,
+        approval: DIRECT_APPROVALS.lock().ok().and_then(|mut a| a.take()),
     };
     let _ = append_activity_entry(paths, &entry);
+}
+
+/// The approval decisions of this process's direct-mode call, kept for its activity entry (which
+/// is written after the call's request scope ended).
+static DIRECT_APPROVALS: std::sync::Mutex<Option<Value>> = std::sync::Mutex::new(None);
+
+fn remember_direct_approvals() {
+    if let Ok(mut a) = DIRECT_APPROVALS.lock() {
+        *a = utcp_core::activity::approvals_taken();
+    }
 }
 
 #[cfg(test)]

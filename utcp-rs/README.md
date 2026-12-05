@@ -56,6 +56,9 @@ A fast, cross-platform (Linux & Windows), Zero-MCP **Universal Tool Calling Prot
   container stops when its stdin closes or it gets the forwarded SIGTERM; one that ignores both keeps running, so
   add `--init` for such servers. utcp speaks both MCP protocol eras: the current `2026-07-28` one (no session; Google
   Workspace's servers) and the older ones, finds out which a server speaks at import, and saves it in the manual.
+  When a server asks before acting (MCP elicitation, such as Google's "Allow utcp (Zed) to use send_message?"),
+  `approvals.toml` decides who answers: you in a desktop dialog, a rule, a program of yours, or the calling agent
+  (exit status 3, then `--approve`); every decision is recorded.
 - **Manage Local MCP Servers:** `utcp daemon servers` shows each server the daemon runs (state, PID, uptime,
   restart count); `utcp daemon restart-server <manual>` and `stop-server <manual>` fix a hung one without
   restarting the daemon. The bundled agent skill teaches agents to do this themselves. Pressing Ctrl+C on a

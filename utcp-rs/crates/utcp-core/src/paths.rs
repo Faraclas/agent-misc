@@ -192,6 +192,11 @@ impl UtcpPaths {
         self.config_dir.join("oauth.toml")
     }
 
+    /// `approvals.toml`: who answers an MCP server's approval questions ([`crate::approvals`]).
+    pub fn approvals_file(&self) -> PathBuf {
+        self.config_dir.join("approvals.toml")
+    }
+
     /// The encrypted OAuth token files (`<NAME>.enc`) and their locks. In the state folder, not the
     /// config folder, so tokens never travel with a copied or synced configuration.
     pub fn oauth_dir(&self) -> PathBuf {

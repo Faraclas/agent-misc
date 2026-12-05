@@ -27,6 +27,9 @@ MCP servers. A change you make here changes them for all agents.
 - OAuth: a variable with a profile in `oauth.toml` gets its token from a sign-in (`operating.md` section 3, OAuth
   Sign-In). Signing in is for the user: when a call says a profile is not signed in, ask the user to run
   `{{BIN_NAME}} auth login <NAME>` (`--device-code` without a browser). Edit `oauth.toml` only when the user asks.
+- Approvals: `approvals.toml` (`operating.md` section 3, Approvals) decides who answers when an MCP server asks
+  before acting: the user (a dialog), a rule, or the calling agent. It is the user's decision: never edit it, add
+  choices to `[agent]`, or switch a rule to `agent` or `allow-once` unless the user asks for exactly that.
 - Always pass `--hint` with a few words (60 characters at most) saying what the manual is for. Agents see it next to
   the manual's name in the utcp-tools skill.
 - After a change, check it: `{{BIN_NAME}} list <name>`, `{{BIN_NAME}} search "<keywords>"`, or

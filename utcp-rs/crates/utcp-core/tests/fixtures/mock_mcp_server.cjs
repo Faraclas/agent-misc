@@ -39,6 +39,12 @@
 //   whoami     answers with the `clientInfo` and `clientCapabilities` the request carried.
 //   regional   its `region` parameter is marked `x-mcp-header: Region` (HTTP checks the header).
 //   bad_header lists an invalid `x-mcp-header` (on a `number`); HTTP clients must leave it out.
+//   guarded    asks for approval first, like Google's servers: without the `elicitation.form`
+//              capability it answers -32021; otherwise `input_required` with an `approval_choice`
+//              form (choices from MOCK_MCP_APPROVAL_CHOICES, default ALLOW_ONCE,ALLOW_TOOL_ALWAYS,
+//              DENY_ONCE) and a `requestState` bound to the arguments. The retry must echo it with
+//              the same arguments (-32602 otherwise); `ALLOW_*` runs it ({approvedWith, args}),
+//              anything else gets Google's "Action canceled" error result.
 const flags = process.argv.slice(2);
 if (flags.includes("--wrapper")) {
   const rest = flags.filter((f) => f !== "--wrapper");
@@ -108,8 +114,77 @@ function listedTools(modern) {
         properties: { n: { type: "number", "x-mcp-header": "N" } },
       },
     });
+    tools.push({
+      name: "guarded",
+      description: "sends a message after the user approves",
+      inputSchema: { type: "object", properties: { to: { type: "string" } } },
+    });
   }
   return tools;
+}
+
+const APPROVAL_NAMES = {
+  ALLOW_ONCE: "Allow once",
+  ALLOW_TOOL_ALWAYS: "Always allow this tool",
+  DENY_ONCE: "Don't allow",
+};
+
+function argsDigest(args) {
+  return require("crypto").createHash("sha256").update(JSON.stringify(args ?? {})).digest("hex");
+}
+
+// The `guarded` tool: approval first, as Google's Workspace servers do it.
+function guarded(msg, meta, reply, done, send) {
+  const caps = meta["io.modelcontextprotocol/clientCapabilities"] || {};
+  if (!caps.elicitation || !caps.elicitation.form) {
+    return send(rpcError(msg.id, -32021, "Missing required client capability", {
+      requiredCapabilities: { elicitation: { form: {} } },
+    }));
+  }
+  const p = msg.params;
+  const digest = argsDigest(p.arguments);
+  if (!p.requestState) {
+    const choices = (process.env.MOCK_MCP_APPROVAL_CHOICES || "ALLOW_ONCE,ALLOW_TOOL_ALWAYS,DENY_ONCE").split(",");
+    const client = (meta["io.modelcontextprotocol/clientInfo"] || {}).name || "this agent";
+    return reply({
+      resultType: "input_required",
+      requestState: Buffer.from(JSON.stringify({ digest })).toString("base64"),
+      inputRequests: {
+        approval_choice: {
+          method: "elicitation/create",
+          params: {
+            mode: "form",
+            message: "**Send** to " + ((p.arguments || {}).to || "nobody"),
+            requestedSchema: {
+              type: "object",
+              required: ["approval_choice"],
+              properties: {
+                approval_choice: {
+                  type: "string",
+                  title: `Allow ${client} to use guarded?`,
+                  enum: choices,
+                  enumNames: choices.map((c) => APPROVAL_NAMES[c] || c),
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+  }
+  const state = JSON.parse(Buffer.from(p.requestState, "base64").toString());
+  if (state.digest !== digest) {
+    return send(rpcError(msg.id, -32602, "requestState does not match the arguments"));
+  }
+  const r = p.inputResponses && p.inputResponses.approval_choice;
+  const choice = r && r.action === "accept" ? r.content.approval_choice : "DENY_ONCE";
+  if (!String(choice).startsWith("ALLOW")) {
+    return done({
+      content: [{ type: "text", text: "Action canceled. The user declined the confirmation request." }],
+      isError: true,
+    });
+  }
+  return done({ ...text("sent"), approvedWith: choice, args: p.arguments });
 }
 
 const text = (t) => ({ content: [{ type: "text", text: String(t) }] });
@@ -177,6 +252,7 @@ function handleModern(msg, reply, send) {
   }
   if (msg.method === "tools/list") return done({ tools: listedTools(true) });
   if (msg.method !== "tools/call") return send(rpcError(msg.id, -32601, "no such method"));
+  if (msg.params.name === "guarded") return guarded(msg, meta, reply, done, send);
   const result = modernToolResult(msg.params, meta);
   if (result === null) return;
   if (msg.params.name === "echo") {
