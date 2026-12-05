@@ -871,10 +871,7 @@ impl DaemonServerState {
                                 if staged {
                                     anyhow!("Manual '{}' is not staged", mname)
                                 } else {
-                                    anyhow!(
-                                        "Manual '{}' is not registered (see the manuals with: utcp list)",
-                                        mname
-                                    )
+                                    missing_manual(&self.paths, &mname)
                                 }
                             })?;
                             Ok((m, mname, tname, guard.env_map.clone()))
@@ -1018,12 +1015,9 @@ impl DaemonServerState {
                                 let res = async {
                                     let (mname, tname) =
                                         resolve_manual_and_tool(&item.tool, Some(index), paths)?;
-                                    let manual = manuals.get(&mname).ok_or_else(|| {
-                                        anyhow!(
-                                            "Manual '{}' is not registered (see the manuals with: utcp list)",
-                                            mname
-                                        )
-                                    })?;
+                                    let manual = manuals
+                                        .get(&mname)
+                                        .ok_or_else(|| missing_manual(paths, &mname))?;
                                     let files: &dyn CallerFiles = match &conn {
                                         Some(c) => c.as_ref(),
                                         None => &NoFiles,
@@ -1630,6 +1624,18 @@ pub fn sync_caller_env_to_daemon(paths: &UtcpPaths) -> Result<Option<EnvReloadSu
         })),
         Some(IpcResponse::Error { message }) => Err(anyhow!(message)),
         _ => Ok(None),
+    }
+}
+
+/// Why the daemon has no enabled manual `name` (disabled, staged, or unknown), read from the
+/// registry on disk: the daemon's catalog holds only the enabled manuals.
+fn missing_manual(paths: &UtcpPaths, name: &str) -> anyhow::Error {
+    match crate::catalog::UtcpRegistryConfig::load(paths) {
+        Ok(registry) => crate::catalog::manual_not_enabled(&registry, name),
+        Err(_) => anyhow!(
+            "Manual '{}' is not registered (see the manuals with: utcp list)",
+            name
+        ),
     }
 }
 

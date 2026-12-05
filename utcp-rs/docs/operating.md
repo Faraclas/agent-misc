@@ -302,7 +302,7 @@ timeout_secs = 10   # optional; it is stopped after this
   are removed. Blank lines and `#` comments are skipped.
 - The program's stderr is discarded, and no value is ever shown or logged. If it fails, `utcp doctor` and
   `daemon.log` say how (exit code, timeout, a line that is not `NAME=value`); run it by hand to see its own errors.
-- **When it runs:** the daemon runs it at start, when its config folder changes (`register`, `stage`, `deregister`, an
+- **When it runs:** the daemon runs it at start, when its config folder changes (`register`, `stage`, `disable`, an
   edit to `settings.toml`) and on `utcp daemon reload-env`, so after you change a secret, run `reload-env`. If a run
   fails, the daemon keeps the values of the last good run. Without the daemon, each `utcp` command runs it when it
   needs a secret (at most once a minute).
@@ -611,14 +611,19 @@ utcp refresh <name>...              # fetch the manual again from its source, or
                                     # (picks up new endpoints or tools; --all: every manual)
 utcp set-hint <name> '<few words>'  # add or change a hint; --clear removes it
 utcp get-hint [<name>]              # show hints
-utcp deregister <name>              # take it out of search and calls; settings, hint and saved copy are kept
-utcp register <name>                # bring a deregistered manual back, offline, with its old settings
-utcp deregister <name> --purge-cache  # delete it for good, with any staged copy and previous version
-                                      # (adding it back needs the original source)
+utcp disable <name>                 # take it out of search and calls; settings, hint and saved copy are kept
+utcp enable <name>                  # turn a disabled manual back on, offline, with its old settings
+utcp list --disabled                # the disabled manuals (`utcp list` says how many there are)
+utcp disable <name> --purge-cache   # delete it for good, with any staged copy and previous version
+                                    # (adding it back needs the original source)
 ```
 
-Registering, deregistering, promoting, rolling back and hint changes reload the daemon and rewrite the installed
-account-wide (`--global`) agent skills, whose description lists the registered manuals. The command waits for the
+A manual is **registered** once `register` or `import-mcp --register` added it; it is then **enabled** (agents
+see it) or **disabled**. `deregister` is the older name of `disable`, and `register <name>` without a source works
+like `enable`. Calling a disabled manual fails with `Manual 'x' is disabled (enable it with: utcp enable x)`.
+
+Registering, enabling, disabling, promoting, rolling back and hint changes reload the daemon and rewrite the installed
+account-wide (`--global`) agent skills, whose description lists the enabled manuals. The command waits for the
 reload, so the next call already sees the change; if the daemon can't reload, the command says so on stderr (fix the
 cause, then `utcp daemon restart`). Agents see the new list in their next session. Project copies made with
 `utcp sync-ides --workspace <dir>` are not rewritten; run that command again. To update a manual you depend on,
@@ -671,7 +676,7 @@ utcp daemon stop-server <name>       # stop it now; the next call starts it agai
 ```
 
 Restarting or stopping a server makes the calls waiting on it fail at once with `was stopped on request`, including
-other agents' calls. To keep a server off, deregister its manual (agents: ask the user first).
+other agents' calls. To keep a server off, disable its manual (agents: ask the user first).
 
 The server's own error output is not kept. If a server fails to start, run its command by hand in a terminal (for
 example `npx -y @modelcontextprotocol/server-everything`) to see why.
@@ -700,7 +705,8 @@ example `npx -y @modelcontextprotocol/server-everything`) to see why.
    | `missing required argument`, `unknown argument 'x' (did you mean 'y'?)`, `'body.x' is not a field here (did you mean 'y'?)`, `this tool takes no arguments`, a wrong type or a value not in the list ... `Nothing was sent` | The arguments, or the fields of a JSON body, don't fit the tool's input schema. All problems are listed at once. | Fix the call from `utcp schema <manual.tool>`. |
    | `note: sent as given, but not in the tool's schema` ... | The call was sent, with body keys the schema doesn't declare (often read-only keys of an answer sent back, which do no harm). | If the result shows no change, check the keys it names. |
    | `HTTP request failed with status <code>: <body>` | The API refused the call; the body is its own answer, on one line. | Read the API's message. A 404 on an existing resource is often a permission the token lacks. |
-   | `Manual 'x' is not registered` or `is staged, not active yet` | The manual is deregistered, or only staged. Direct mode refuses it like the daemon, even when an old saved copy is still in the cache. | `utcp list`; `utcp register x` brings a deregistered manual back, `--staged` calls a staged one. |
+   | `Manual 'x' is disabled (enable it with: utcp enable x)` | Someone disabled the manual (`utcp disable`). | Agents: ask the user; `utcp enable x` turns it back on. |
+   | `Manual 'x' is not registered` or `is staged, not active yet` | No manual of that name was added, or it is only staged. Direct mode refuses it like the daemon, even when an old saved copy is still in the cache. | `utcp list` (and `utcp list --disabled`); `--staged` calls a staged one. |
    | `batch items ... have the same id`, `unknown field` in a batch item | The batch is refused before any call. | Give each item its own `id` (or none: the position is used); use `tool`, `args`, `id`, `fields`, `where`, `out`. |
    | `utcp: k of n batch items failed` (exit status 2) | Some items failed; every result, with each failure's `error`, was printed. | Read the failed items' `error`. |
    | `Secrets command failed: ...` (`reload-env`, `doctor`, `daemon.log`) | The `[secrets]` command did not run cleanly; the daemon keeps the values of its last good run. | Run the command by hand to see its own error output (it prints secrets, so not where others can see), fix it, then `utcp daemon reload-env`. |

@@ -148,8 +148,11 @@ enum Commands {
         #[arg(long)]
         json: bool,
         /// The staged manuals (`utcp stage`) instead of the active ones
-        #[arg(long)]
+        #[arg(long, conflicts_with = "disabled")]
         staged: bool,
+        /// The disabled manuals (`utcp disable`), to find one to enable again
+        #[arg(long, conflicts_with_all = ["manual", "tools"])]
+        disabled: bool,
         /// Every tool of every manual instead of the manuals (long: thousands of lines)
         #[arg(long, conflicts_with = "manual")]
         tools: bool,
@@ -338,12 +341,12 @@ enum Commands {
         #[arg(long, requires = "register")]
         hint: Option<String>,
     },
-    /// Register an OpenAPI spec or UTCP manual into `.utcp_config.json` and rebuild `search_index.bin`.
-    /// With no source, re-registers a deregistered manual from its saved copy (offline).
+    /// Add an OpenAPI spec or UTCP manual into `.utcp_config.json` (enabled) and rebuild
+    /// `search_index.bin`. With no source, the same as `utcp enable <name>`
     Register {
         /// Manual namespace name
         name: String,
-        /// URL or local file path. Omit to re-register a deregistered manual from its saved copy
+        /// URL or local file path. Omit to enable a disabled manual from its saved copy
         source: Option<String>,
         /// Force caching manual to disk
         #[arg(long, conflicts_with = "no_cache")]
@@ -427,7 +430,7 @@ enum Commands {
     /// Set or clear a manual's hint: the few words shown next to its name in the agent skill's
     /// description, so agents know what an unclear name is for. Refreshes installed skills
     SetHint {
-        /// Manual namespace name (registered or deregistered)
+        /// Manual namespace name (enabled or disabled)
         name: String,
         /// Hint text, e.g. 'library and framework docs' (at most 60 characters)
         #[arg(required_unless_present = "clear", conflicts_with = "clear")]
@@ -436,18 +439,28 @@ enum Commands {
         #[arg(long)]
         clear: bool,
     },
-    /// Show a manual's hint, or every registered manual with its hint
+    /// Show a manual's hint, or every enabled manual with its hint
     GetHint {
-        /// Manual namespace name (lists all registered manuals when omitted)
+        /// Manual namespace name (lists all enabled manuals when omitted)
         name: Option<String>,
     },
-    /// Remove a manual from search and calls and rebuild `search_index.bin`. Its settings and saved
-    /// copy are kept so `utcp register <name>` (no source) can restore it
-    Deregister {
+    /// Turn a disabled manual back on, offline, from its saved copy and with its previous settings
+    /// (source, base URL, headers, hint)
+    Enable {
+        /// Manual namespace name (see the disabled ones with: utcp list --disabled)
+        name: String,
+        /// Also set its hint (a few words shown next to its name in the agent skill)
+        #[arg(long)]
+        hint: Option<String>,
+    },
+    /// Turn a manual off: it leaves search, calls and the agent skills. Its settings and saved copy are
+    /// kept, so `utcp enable <name>` turns it back on offline. `deregister` is the older name
+    #[command(alias = "deregister")]
+    Disable {
         /// Manual namespace name
         name: String,
         /// Delete it for good: remove the registry entry and the saved `manuals/<name>.utcp.json`,
-        /// and any staged copy or previous version (also works on an already-deregistered manual
+        /// and any staged copy or previous version (also works on an already disabled manual
         /// or an orphaned saved file)
         #[arg(long)]
         purge_cache: bool,
@@ -828,8 +841,12 @@ fn run_cli() -> Result<()> {
             manual,
             json,
             staged,
+            disabled,
             tools: all_tools,
         } => {
+            if disabled {
+                return print_disabled_manuals(&paths, json);
+            }
             if manual.is_none() && !all_tools {
                 return print_manual_summaries(&paths, staged, json);
             }
@@ -1495,26 +1512,12 @@ fn run_cli() -> Result<()> {
             let Some(source) = source else {
                 if cache || no_cache || base_url.is_some() || !headers.is_empty() {
                     return Err(anyhow!(
-                        "--cache, --no-cache, --base-url and -H need a source; re-registering '{}' \
+                        "--cache, --no-cache, --base-url and -H need a source; enabling '{}' \
                          from its saved copy keeps its previous settings",
                         name
                     ));
                 }
-                if let Some(h) = &hint {
-                    normalize_manual_hint(h)?;
-                }
-                let summary = reregister_manual(&paths, &name)?;
-                if let Some(h) = &hint {
-                    set_manual_hint(&paths, &name, Some(h))?;
-                    refresh_installed_global_skills(&paths);
-                }
-                notify_daemon_reload(&paths);
-                println!(
-                    "Re-registered '{}' from its saved copy ({} tools) -> {}",
-                    summary.manual_name, summary.tool_count, summary.output_path
-                );
-                print_hint_line(&paths, &summary.manual_name);
-                return Ok(());
+                return enable_manual(&paths, &name, hint.as_deref());
             };
             let cache_override = if cache {
                 Some(true)
@@ -1684,7 +1687,7 @@ fn run_cli() -> Result<()> {
                 let replaced = match p.replaced {
                     Replaces::Nothing => "new".to_string(),
                     Replaces::Active => "replaced the active one".to_string(),
-                    Replaces::Deregistered => "replaced the deregistered one".to_string(),
+                    Replaces::Deregistered => "replaced the disabled one".to_string(),
                 };
                 if p.rollback_available {
                     println!(
@@ -1775,11 +1778,11 @@ fn run_cli() -> Result<()> {
                     name, name
                 ),
                 (Some(h), false) => println!(
-                    "Hint for '{}' set to '{}'. It is deregistered, so skills list it again after \
-                     `utcp register {}`.",
+                    "Hint for '{}' set to '{}'. It is disabled, so skills list it again after \
+                     `utcp enable {}`.",
                     name, h, name
                 ),
-                (None, false) => println!("Hint for '{}' cleared (manual is deregistered).", name),
+                (None, false) => println!("Hint for '{}' cleared (manual is disabled).", name),
             }
             Ok(())
         }
@@ -1814,13 +1817,13 @@ fn run_cli() -> Result<()> {
             Ok(())
         }
 
-        Commands::Deregister { name, purge_cache } => {
+        Commands::Disable { name, purge_cache } => {
             match deregister_manual(&paths, &name, purge_cache)? {
                 DeregisterOutcome::Deregistered => {
                     notify_daemon_reload(&paths);
                     println!(
-                        "Deregistered manual '{}'. Restore it with `utcp register {}`; delete it for \
-                         good with `utcp deregister {} --purge-cache`.",
+                        "Disabled manual '{}'. Enable it again with `utcp enable {}`; delete it for \
+                         good with `utcp disable {} --purge-cache`.",
                         name, name, name
                     );
                 }
@@ -1829,11 +1832,13 @@ fn run_cli() -> Result<()> {
                     println!("Purged manual '{}' (registry entry and saved copy).", name);
                 }
                 DeregisterOutcome::NotFound => {
-                    println!("Manual '{}' was not registered.", name);
+                    println!("Manual '{}' was not enabled.", name);
                 }
             }
             Ok(())
         }
+
+        Commands::Enable { name, hint } => enable_manual(&paths, &name, hint.as_deref()),
 
         Commands::Refresh { names, all } => {
             require_target(&paths, "refresh", &names, all)?;
@@ -2300,7 +2305,7 @@ fn replaces_text(r: Replaces) -> &'static str {
     match r {
         Replaces::Nothing => "nothing (a new manual)",
         Replaces::Active => "the active manual of that name",
-        Replaces::Deregistered => "the deregistered manual of that name",
+        Replaces::Deregistered => "the disabled manual of that name",
     }
 }
 
@@ -2530,7 +2535,7 @@ fn print_tool_diff(d: &ToolDiff) {
     let against = match d.replaces {
         Replaces::Nothing => "",
         Replaces::Active => " against the active manual",
-        Replaces::Deregistered => " against the deregistered manual",
+        Replaces::Deregistered => " against the disabled manual",
     };
     match d.status {
         ToolStatus::Added => println!(
@@ -2764,7 +2769,7 @@ fn print_manual_diff(d: &ManualDiff) {
             let what = if r == Replaces::Active {
                 "active"
             } else {
-                "deregistered"
+                "disabled"
             };
             println!(
                 "{}: replaces the {} manual, {} tools ({} added, {} removed, {} changed, {} unchanged)",
@@ -3549,9 +3554,10 @@ fn print_manual_summaries(paths: &UtcpPaths, staged_only: bool, as_json: bool) -
         let empty = if staged_only {
             "Nothing is staged."
         } else {
-            "No manuals are registered. Add one with: utcp register <name> <url_or_file_path>"
+            "No manual is enabled. Add one with: utcp register <name> <url_or_file_path>"
         };
         println!("{empty}");
+        print_disabled_footer(&registry, staged_only);
         return Ok(());
     }
     let aligned = align_columns();
@@ -3580,7 +3586,93 @@ fn print_manual_summaries(paths: &UtcpPaths, staged_only: bool, as_json: bool) -
         }
         println!("{}", manual_line(r, width, aligned, color));
     }
+    print_disabled_footer(&registry, staged_only);
     Ok(())
+}
+
+/// `utcp enable <name>` (and `utcp register <name>` without a source): back on, offline.
+fn enable_manual(paths: &UtcpPaths, name: &str, hint: Option<&str>) -> Result<()> {
+    if let Some(h) = hint {
+        normalize_manual_hint(h)?;
+    }
+    let summary = reregister_manual(paths, name)?;
+    if let Some(h) = hint {
+        set_manual_hint(paths, name, Some(h))?;
+        refresh_installed_global_skills(paths);
+    }
+    notify_daemon_reload(paths);
+    println!(
+        "Enabled '{}' from its saved copy ({} tools) -> {}",
+        summary.manual_name, summary.tool_count, summary.output_path
+    );
+    print_hint_line(paths, &summary.manual_name);
+    Ok(())
+}
+
+/// `utcp list --disabled`: the disabled manuals, with their tool counts (from the saved copies)
+/// and hints, and how to enable one.
+fn print_disabled_manuals(paths: &UtcpPaths, as_json: bool) -> Result<()> {
+    let registry = UtcpRegistryConfig::load(paths)?;
+    let rows: Vec<ManualSummary> = registry
+        .deregistered
+        .iter()
+        .map(|(name, e)| {
+            let file = e
+                .cached_file
+                .as_ref()
+                .map(PathBuf::from)
+                .filter(|p| p.exists())
+                .unwrap_or_else(|| paths.cached_manual_path(name));
+            let tools = std::fs::read(&file)
+                .ok()
+                .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+                .and_then(|m| m["tools"].as_array().map(Vec::len))
+                .unwrap_or(0);
+            ManualSummary {
+                name: name.clone(),
+                tools,
+                hint: e.hint.clone(),
+                staged: false,
+            }
+        })
+        .collect();
+    if as_json {
+        println!("{}", serde_json::to_string_pretty(&rows)?);
+        return Ok(());
+    }
+    if rows.is_empty() {
+        println!("No manual is disabled.");
+        return Ok(());
+    }
+    let aligned = align_columns();
+    let width = if aligned {
+        rows.iter()
+            .map(|r| r.name.chars().count())
+            .max()
+            .unwrap_or(0)
+    } else {
+        0
+    };
+    let color = color_enabled();
+    println!("Disabled (enable one with: utcp enable <manual>):");
+    for r in &rows {
+        println!("{}", manual_line(r, width, aligned, color));
+    }
+    Ok(())
+}
+
+/// Under `utcp list`: how many manuals are disabled, and where to see them.
+fn print_disabled_footer(registry: &UtcpRegistryConfig, staged_only: bool) {
+    let n = registry.deregistered.len();
+    if staged_only || n == 0 {
+        return;
+    }
+    println!();
+    println!(
+        "{n} disabled manual{} (see {}: utcp list --disabled)",
+        if n == 1 { "" } else { "s" },
+        if n == 1 { "it" } else { "them" }
+    );
 }
 
 /// One `utcp list` manual row: `* name  N tools  hint`. At a terminal (`aligned`) the name is padded

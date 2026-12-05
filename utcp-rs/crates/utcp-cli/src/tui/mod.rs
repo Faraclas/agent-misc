@@ -458,6 +458,15 @@ struct ManualRow {
     restorable: bool,
 }
 
+/// What Tab 1 lists: the enabled manuals (default), all of them (also disabled manuals and saved
+/// files with no registry entry), or only the disabled ones.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ManualFilter {
+    Enabled,
+    All,
+    Disabled,
+}
+
 /// An action waiting for y/n in the confirmation popup.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum ConfirmAction {
@@ -526,8 +535,8 @@ struct AppState {
 
     // Tab 1 state
     selected_manual: usize,
-    /// `false` (default): only registered manuals. `true` (`a`): also deregistered/saved ones.
-    show_all_manuals: bool,
+    /// What Tab 1 lists; `a` cycles through them.
+    manual_filter: ManualFilter,
     manual_rows: Vec<ManualRow>,
     /// Hints from the registry (active and deregistered manuals), by manual name.
     manual_hints: BTreeMap<String, String>,
@@ -624,7 +633,7 @@ impl AppState {
             folder_skill: None,
             activities: Vec::new(),
             selected_manual: 0,
-            show_all_manuals: false,
+            manual_filter: ManualFilter::Enabled,
             manual_rows: Vec::new(),
             manual_hints: BTreeMap::new(),
             hint_popup: None,
@@ -707,25 +716,29 @@ impl AppState {
         self.rebuild_manual_rows();
     }
 
-    /// Rebuilds the Tab 1 rows from the index (plus unregistered manuals when "All" is on), keeping
-    /// the same manual selected by name when it is still listed.
+    /// Rebuilds the Tab 1 rows for the current filter (enabled manuals from the index, the others
+    /// from the registry and the saved files), keeping the same manual selected by name when it is
+    /// still listed.
     fn rebuild_manual_rows(&mut self) {
         let selected_name = self
             .manual_rows
             .get(self.selected_manual)
             .map(|r| r.info.name.clone());
-        let mut rows: Vec<ManualRow> = self
-            .index
-            .manuals
-            .iter()
-            .map(|m| ManualRow {
-                info: m.clone(),
-                registered: true,
-                settings_kept: true,
-                restorable: true,
-            })
-            .collect();
-        if self.show_all_manuals {
+        let mut rows: Vec<ManualRow> = if self.manual_filter == ManualFilter::Disabled {
+            Vec::new()
+        } else {
+            self.index
+                .manuals
+                .iter()
+                .map(|m| ManualRow {
+                    info: m.clone(),
+                    registered: true,
+                    settings_kept: true,
+                    restorable: true,
+                })
+                .collect()
+        };
+        if self.manual_filter != ManualFilter::Enabled {
             rows.extend(
                 list_unregistered_manuals(&self.paths)
                     .unwrap_or_default()
@@ -735,7 +748,8 @@ impl AppState {
                         registered: false,
                         settings_kept: u.settings_kept,
                         restorable: u.restorable,
-                    }),
+                    })
+                    .filter(|r| self.manual_filter == ManualFilter::All || r.settings_kept),
             );
         }
         rows.sort_by(|a, b| a.info.name.cmp(&b.info.name));
@@ -763,17 +777,27 @@ impl AppState {
         self.manual_rows.get(self.selected_manual)
     }
 
-    fn toggle_show_all_manuals(&mut self) {
-        self.show_all_manuals = !self.show_all_manuals;
+    /// Tab 1 `a`: enabled manuals -> all (enabled, disabled, saved files) -> disabled only.
+    fn cycle_manual_filter(&mut self) {
+        self.manual_filter = match self.manual_filter {
+            ManualFilter::Enabled => ManualFilter::All,
+            ManualFilter::All => ManualFilter::Disabled,
+            ManualFilter::Disabled => ManualFilter::Enabled,
+        };
         self.rebuild_manual_rows();
-        let unregistered = self.manual_rows.iter().filter(|r| !r.registered).count();
-        self.status_message = if self.show_all_manuals {
-            format!(
-                "Showing all manuals ({} not registered, dimmed). «r» on a dimmed row registers it | «a: registered only».",
-                unregistered
-            )
-        } else {
-            "Showing registered manuals only | «a: show all» (incl. deregistered).".into()
+        let off = self.manual_rows.iter().filter(|r| !r.registered).count();
+        self.status_message = match self.manual_filter {
+            ManualFilter::All => format!(
+                "Showing all manuals ({} not enabled, dimmed). «r» on a dimmed row enables it | «a: disabled only».",
+                off
+            ),
+            ManualFilter::Disabled => format!(
+                "Showing disabled manuals only ({}). «r» enables the selected one | «a: enabled only».",
+                off
+            ),
+            ManualFilter::Enabled => {
+                "Showing enabled manuals only | «a: show all» (incl. disabled).".into()
+            }
         };
     }
 
@@ -785,7 +809,7 @@ impl AppState {
         let name = row.info.name.clone();
         if !row.registered && !row.settings_kept {
             self.status_message = format!(
-                "'{}' is only a saved file; register it first («r»), then add a hint.",
+                "'{}' is only a saved file; enable it first («r»), then add a hint.",
                 name
             );
             return;
@@ -841,7 +865,7 @@ impl AppState {
                         )
                     }
                     (true, false) => format!(
-                        "Hint saved; '{}' is deregistered, so skills show it after «r».",
+                        "Hint saved; '{}' is disabled, so skills show it after «r» (enable).",
                         name
                     ),
                     (false, false) => format!("Hint cleared for '{}'.", name),
@@ -877,7 +901,7 @@ impl AppState {
         };
         if !row.registered {
             self.status_message = format!(
-                "'{}' is not registered, so its tools are not searchable. Press «r» to register it.",
+                "'{}' is not enabled, so its tools are not searchable. Press «r» to enable it.",
                 row.info.name
             );
             return;
@@ -1415,7 +1439,7 @@ impl AppState {
                     )
                 } else {
                     format!(
-                        "Saved '{}' ({} tools) to {} (not registered; «r» registers).",
+                        "Saved '{}' ({} tools) to {} (not enabled; «r» enables).",
                         summary.manual_name,
                         summary.tool_count,
                         display_with_tilde(Path::new(&summary.output_path))
@@ -1543,13 +1567,13 @@ impl AppState {
             Ok(summary) => {
                 notify_daemon_reload(&self.paths);
                 self.status_message = format!(
-                    "Registered '{}' from its saved copy ({} tools).",
+                    "Enabled '{}' from its saved copy ({} tools).",
                     target, summary.tool_count
                 );
                 self.reload_snapshots();
                 self.run_live_search();
             }
-            Err(e) => self.status_message = format!("Register failed: {}", e),
+            Err(e) => self.status_message = format!("Enable failed: {}", e),
         }
     }
 
@@ -1583,7 +1607,7 @@ impl AppState {
         let name = row.info.name.clone();
         if !purge && !row.registered {
             self.status_message = format!(
-                "'{}' is already not registered. «r» registers it again; «p» deletes it for good.",
+                "'{}' is already disabled. «r» enables it again; «p» deletes it for good.",
                 name
             );
             return;
@@ -1636,13 +1660,13 @@ impl AppState {
         match deregister_manual(&self.paths, &target, purge) {
             Ok(DeregisterOutcome::Deregistered) => {
                 notify_daemon_reload(&self.paths);
-                self.status_message = if self.show_all_manuals {
-                    format!("Deregistered '{}'. «r» registers it again.", target)
-                } else {
+                self.status_message = if self.manual_filter == ManualFilter::Enabled {
                     format!(
-                        "Deregistered '{}'. a shows all manuals; r there registers it again.",
+                        "Disabled '{}'. a shows all manuals; r there enables it again.",
                         target
                     )
+                } else {
+                    format!("Disabled '{}'. «r» enables it again.", target)
                 };
                 self.reload_snapshots();
                 self.run_live_search();
@@ -1657,7 +1681,7 @@ impl AppState {
             Ok(DeregisterOutcome::NotFound) => {
                 self.status_message = format!("Manual '{}' not found.", target)
             }
-            Err(e) => self.status_message = format!("Deregister failed: {}", e),
+            Err(e) => self.status_message = format!("Disable failed: {}", e),
         }
     }
 }
@@ -1878,7 +1902,7 @@ fn handle_key(app: &mut AppState, code: KeyCode) {
                 }
             }
             KeyCode::Enter => app.open_selected_manual_in_search(),
-            KeyCode::Char('a') => app.toggle_show_all_manuals(),
+            KeyCode::Char('a') => app.cycle_manual_filter(),
             KeyCode::Char('r') => app.refresh_or_register_selected_manual(),
             KeyCode::Char('d') => app.request_remove_selected_manual(false),
             KeyCode::Char('p') => app.request_remove_selected_manual(true),
@@ -2537,9 +2561,9 @@ fn help_lines(active_tab: usize, paths: &UtcpPaths) -> Vec<Line<'static>> {
             vec![
                 key("j/k, ↑/↓", "select a manual"),
                 key("Enter", "open its tools on Tab 2"),
-                key("a", "also show manuals that are saved but not registered"),
-                key("r", "refresh from its source (registered) or register it again (saved)"),
-                key("d", "deregister (keeps a saved copy; r brings it back)"),
+                key("a", "cycle: enabled manuals, all (incl. disabled and saved), disabled only"),
+                key("r", "refresh from its source (enabled) or enable it again (disabled)"),
+                key("d", "disable (keeps a saved copy; r enables it again)"),
                 key("p", "purge: delete the entry and the saved copy (asks first)"),
                 key("h", "edit its hint: a few words agents see next to its name in the skill"),
                 key("i", "go to Import and start typing"),
@@ -2729,15 +2753,15 @@ fn draw_confirm_popup(f: &mut Frame, action: &ConfirmAction, yes_selected: bool)
     let bold = Style::default().add_modifier(Modifier::BOLD);
     let (title, question, details): (&str, Line, Vec<String>) = match action {
         ConfirmAction::Deregister(name) => (
-            " Deregister manual? ",
+            " Disable manual? ",
             Line::from(vec![
-                Span::raw("Deregister "),
+                Span::raw("Disable "),
                 Span::styled(format!("'{}'", name), bold),
                 Span::raw("?"),
             ]),
             vec![
                 "Its tools leave search and calls. Its settings and saved copy are kept:".into(),
-                "it stays listed under All manuals (a) and r registers it again.".into(),
+                "it stays listed under All and Disabled (a), and r enables it again.".into(),
             ],
         ),
         ConfirmAction::Purge(name) => (
@@ -2863,7 +2887,7 @@ fn draw_manuals_tab(f: &mut Frame, app: &AppState, area: Rect) {
 
             let (state_cell, name_cell, cred_cell) = if row.registered {
                 (
-                    Cell::from("● registered").style(Style::default().fg(Color::Green)),
+                    Cell::from("● enabled").style(Style::default().fg(Color::Green)),
                     Cell::from(m.name.clone()).style(Style::default().fg(Color::Cyan)),
                     match cred_text.1 {
                         Some(c) => Cell::from(cred_text.0).style(Style::default().fg(c)),
@@ -2875,7 +2899,7 @@ fn draw_manuals_tab(f: &mut Frame, app: &AppState, area: Rect) {
                 let label = if !row.restorable {
                     "○ copy missing"
                 } else if row.settings_kept {
-                    "○ deregistered"
+                    "○ disabled"
                 } else {
                     "○ saved file"
                 };
@@ -2915,22 +2939,27 @@ fn draw_manuals_tab(f: &mut Frame, app: &AppState, area: Rect) {
 
     let selected_registered = app.selected_manual_row().map(|r| r.registered);
     let keys = match selected_registered {
-        Some(false) => "«r: Register» | «p: Purge»",
-        _ => "«Enter: Browse tools» | «r: Refresh» | «d: Deregister» | «p: Purge»",
+        Some(false) => "«r: Enable» | «p: Purge»",
+        _ => "«Enter: Browse tools» | «r: Refresh» | «d: Disable» | «p: Purge»",
     };
-    let title = if app.show_all_manuals {
-        let registered = app.manual_rows.iter().filter(|r| r.registered).count();
-        format!(
-            " All Manuals ({} registered, {} not) [{} | «a: Registered only» | «i: Import»] ",
-            registered,
-            app.manual_rows.len() - registered,
+    let title = match app.manual_filter {
+        ManualFilter::All => {
+            let enabled = app.manual_rows.iter().filter(|r| r.registered).count();
+            format!(
+                " All Manuals ({} enabled, {} not) [{} | «a: Disabled only» | «i: Import»] ",
+                enabled,
+                app.manual_rows.len() - enabled,
+                keys
+            )
+        }
+        ManualFilter::Disabled => format!(
+            " Disabled Manuals ({}) [{} | «a: Enabled only» | «i: Import»] ",
+            app.manual_rows.len(),
             keys
-        )
-    } else {
-        format!(
-            " Registered Manuals [{} | «a: Show all» | «i: Import»] ",
-            keys
-        )
+        ),
+        ManualFilter::Enabled => {
+            format!(" Enabled Manuals [{} | «a: Show all» | «i: Import»] ", keys)
+        }
     };
 
     let table = Table::new(
@@ -4198,7 +4227,7 @@ mod tests {
             Some(KEY_HINT)
         );
         assert_eq!(
-            colour_of(&screens[0], "Registered Manuals"),
+            colour_of(&screens[0], "Enabled Manuals"),
             Some(Color::Reset)
         );
         assert_eq!(colour_of(&screens[0], "D: Daemon"), Some(KEY_HINT));
@@ -4383,7 +4412,7 @@ mod tests {
         handle_key(&mut app, KeyCode::Enter);
         assert_eq!(saved_hint(&app, "beta").as_deref(), Some("second"));
         assert!(
-            app.status_message.contains("deregistered"),
+            app.status_message.contains("disabled"),
             "{}",
             app.status_message
         );
@@ -4394,14 +4423,14 @@ mod tests {
         handle_key(&mut app, KeyCode::Char('h'));
         assert!(app.hint_popup.is_none());
         assert!(
-            app.status_message.contains("register it first"),
+            app.status_message.contains("enable it first"),
             "{}",
             app.status_message
         );
     }
 
     #[test]
-    fn a_toggles_between_registered_and_all_manuals() {
+    fn a_cycles_enabled_all_and_disabled_manuals() {
         let tmp = tempfile::TempDir::new().unwrap();
         let mut app = manuals_tab_app(tmp.path());
         assert_eq!(
@@ -4409,7 +4438,7 @@ mod tests {
             vec![("alpha".into(), true), ("gamma".into(), true)],
             "Registered is the default view"
         );
-        assert!(screen_text(&app).contains("Registered Manuals"));
+        assert!(screen_text(&app).contains("Enabled Manuals"));
         let header = screen_text(&app)
             .lines()
             .find(|l| l.contains("Credentials"))
@@ -4426,14 +4455,14 @@ mod tests {
             .unwrap()
             .to_string();
         assert!(
-            alpha_row.find("alpha") < alpha_row.find("● registered"),
+            alpha_row.find("alpha") < alpha_row.find("● enabled"),
             "row cells follow the header: name first, state last: {alpha_row}"
         );
 
         handle_key(&mut app, KeyCode::Down);
         assert_eq!(app.selected_manual, 1, "gamma selected");
         handle_key(&mut app, KeyCode::Char('a'));
-        assert!(app.show_all_manuals);
+        assert_eq!(app.manual_filter, ManualFilter::All);
         assert_eq!(
             row_names(&app),
             vec![
@@ -4449,7 +4478,7 @@ mod tests {
         );
         let screen = screen_text(&app);
         assert!(
-            screen.contains("All Manuals (2 registered, 1 not)"),
+            screen.contains("All Manuals (2 enabled, 1 not)"),
             "{screen}"
         );
         assert!(screen.contains("○ copy missing"), "{screen}");
@@ -4460,7 +4489,7 @@ mod tests {
         handle_key(&mut app, KeyCode::Enter);
         assert_eq!(app.active_tab, 0);
         assert!(
-            app.status_message.contains("Press «r» to register"),
+            app.status_message.contains("Press «r» to enable"),
             "{}",
             app.status_message
         );
@@ -4470,7 +4499,7 @@ mod tests {
         // r on a row whose saved copy is gone fails with a hint and changes nothing.
         handle_key(&mut app, KeyCode::Char('r'));
         assert!(
-            app.status_message.starts_with("Register failed"),
+            app.status_message.starts_with("Enable failed"),
             "{}",
             app.status_message
         );
@@ -4478,8 +4507,15 @@ mod tests {
             .status_message
             .contains("https://example.invalid/beta.json"));
 
+        // a again: only the disabled ones (beta's saved copy is missing, but it is disabled with its
+        // settings kept), then back to the enabled manuals.
         handle_key(&mut app, KeyCode::Char('a'));
-        assert!(!app.show_all_manuals);
+        assert_eq!(app.manual_filter, ManualFilter::Disabled);
+        assert_eq!(row_names(&app), vec![("beta".into(), false)]);
+        let screen = screen_text(&app);
+        assert!(screen.contains("Disabled Manuals (1)"), "{screen}");
+        handle_key(&mut app, KeyCode::Char('a'));
+        assert_eq!(app.manual_filter, ManualFilter::Enabled);
         assert_eq!(row_names(&app).len(), 2);
     }
 
@@ -4494,8 +4530,8 @@ mod tests {
             Some(ConfirmAction::Deregister("alpha".into()))
         );
         let screen = screen_text(&app);
-        assert!(screen.contains("Deregister manual?"), "{screen}");
-        assert!(screen.contains("Deregister 'alpha'?"), "{screen}");
+        assert!(screen.contains("Disable manual?"), "{screen}");
+        assert!(screen.contains("Disable 'alpha'?"), "{screen}");
 
         // While the popup is open, other keys (even q and tab switches) do nothing.
         for code in [KeyCode::Char('q'), KeyCode::Char('2'), KeyCode::Down] {

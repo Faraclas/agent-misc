@@ -1857,7 +1857,7 @@ pub fn reregister_manual(paths: &UtcpPaths, name: &str) -> Result<ImportSummary>
     let _lock = paths.acquire_write_lock()?;
     let mut registry = UtcpRegistryConfig::load(paths)?;
     if registry.manuals.contains_key(name) {
-        return Err(anyhow!("Manual '{}' is already registered", name));
+        return Err(anyhow!("Manual '{}' is already enabled", name));
     }
 
     let entry = match registry.deregistered.get(name) {
@@ -1872,7 +1872,7 @@ pub fn reregister_manual(paths: &UtcpPaths, name: &str) -> Result<ImportSummary>
                     .map(|u| u.manual.name)
                     .collect();
                 return Err(anyhow!(
-                    "No deregistered manual named '{}' (available: {}). To add a new manual, pass a source: register <name> <url_or_file_path>",
+                    "No disabled manual named '{}' (disabled or saved: {}). To add a new manual, pass a source: utcp register <name> <url_or_file_path>",
                     name,
                     if available.is_empty() { "none".to_string() } else { available.join(", ") }
                 ));
@@ -2355,6 +2355,24 @@ pub fn load_single_cached_manual(paths: &UtcpPaths, manual_name: &str) -> Result
     load_registered_manual(paths, &registry, manual_name)
 }
 
+/// Why a call can't use `manual_name`, which is not among the enabled manuals: it is only staged,
+/// it is disabled (with the command that enables it), or utcp doesn't know it.
+pub fn manual_not_enabled(registry: &UtcpRegistryConfig, manual_name: &str) -> anyhow::Error {
+    if registry.staged.contains_key(manual_name) {
+        anyhow!("Manual '{}' is staged, not active yet", manual_name)
+    } else if registry.deregistered.contains_key(manual_name) {
+        anyhow!(
+            "Manual '{0}' is disabled (enable it with: utcp enable {0})",
+            manual_name
+        )
+    } else {
+        anyhow!(
+            "Manual '{}' is not registered (see the manuals with: utcp list)",
+            manual_name
+        )
+    }
+}
+
 /// [`load_single_cached_manual`] with the registry already loaded.
 pub fn load_registered_manual(
     paths: &UtcpPaths,
@@ -2362,16 +2380,7 @@ pub fn load_registered_manual(
     manual_name: &str,
 ) -> Result<CachedUtcpManual> {
     let Some(entry) = registry.manuals.get(manual_name) else {
-        if registry.staged.contains_key(manual_name) {
-            return Err(anyhow!(
-                "Manual '{}' is staged, not active yet",
-                manual_name
-            ));
-        }
-        return Err(anyhow!(
-            "Manual '{}' is not registered (see the manuals with: utcp list)",
-            manual_name
-        ));
+        return Err(manual_not_enabled(registry, manual_name));
     };
     let direct_path = paths.cached_manual_path(manual_name);
     let file = match &entry.cached_file {

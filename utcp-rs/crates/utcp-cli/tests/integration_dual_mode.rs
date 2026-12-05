@@ -665,66 +665,113 @@ fn read_config(env: &IsolatedEnv) -> Value {
     serde_json::from_str(&raw).unwrap()
 }
 
-/// Deregister keeps the entry and saved copy; `register <name>` (no source) restores it offline;
-/// `--purge-cache` deletes both. Also covers a saved file in `manuals/` with no registry entry.
+/// Disable keeps the entry and saved copy; `enable <name>` (or `register <name>` without a source)
+/// turns it back on offline; `--purge-cache` deletes both. `deregister` still works as the old
+/// name of `disable`. `list --disabled` and the footer of `list` show what is disabled, and a call
+/// to a disabled manual says how to enable it. Also covers a saved file in `manuals/` with no
+/// registry entry.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn deregister_reregister_and_purge_round_trip() {
+async fn disable_enable_and_purge_round_trip() {
     let env = IsolatedEnv::new();
     let base_url = spawn_mock_api().await;
     let spec_url = format!("{}/openapi.json", base_url);
     let saved = env.tmp.path().join("cache/manuals/pets.utcp.json");
 
-    run_ok(&env, &["register", "pets", &spec_url, "-H", "X-Team:blue"]);
+    run_ok(
+        &env,
+        &[
+            "register",
+            "pets",
+            &spec_url,
+            "-H",
+            "X-Team:blue",
+            "--hint",
+            "pet store",
+        ],
+    );
     assert!(saved.exists());
     assert!(run_ok(&env, &["list", "--tools"]).contains("pets."));
+    assert!(run_ok(&env, &["list", "--disabled"]).contains("No manual is disabled"));
 
-    // 1. Deregister: gone from list/search, but entry and saved copy are kept.
-    let out = run_ok(&env, &["deregister", "pets"]);
+    // 1. Disable: gone from list/search/calls, but entry and saved copy are kept.
+    let out = run_ok(&env, &["disable", "pets"]);
     assert!(
-        out.contains("utcp register pets"),
-        "restore hint missing: {out}"
+        out.contains("utcp enable pets"),
+        "enable hint missing: {out}"
     );
     assert!(!run_ok(&env, &["list", "--tools"]).contains("pets."));
     assert!(!run_ok(&env, &["search", "user"]).contains("pets."));
     let cfg = read_config(&env);
     assert!(cfg["manuals"].get("pets").is_none());
     assert_eq!(cfg["deregistered"]["pets"]["source_url"], spec_url.as_str());
-    assert!(saved.exists(), "plain deregister keeps the saved copy");
+    assert!(saved.exists(), "plain disable keeps the saved copy");
+    let listed = run_ok(&env, &["list", "--disabled"]);
+    assert!(
+        listed.contains("utcp enable <manual>")
+            && listed.contains("pets")
+            && listed.contains("pet store"),
+        "{listed}"
+    );
+    let rows: Value =
+        serde_json::from_str(&run_ok(&env, &["list", "--disabled", "--json"])).unwrap();
+    assert_eq!(rows[0]["name"], "pets");
+    assert!(rows[0]["tools"].as_u64().unwrap() > 0, "{rows}");
+    let summary = run_ok(&env, &["list"]);
+    assert!(
+        summary.contains("1 disabled manual (see it: utcp list --disabled)"),
+        "{summary}"
+    );
+    for direct in [true, false] {
+        let mut args = vec!["call", "pets.get_user", r#"{"id":1}"#];
+        if direct {
+            args.insert(0, "--direct");
+        } else {
+            run_ok(&env, &["daemon", "start"]);
+        }
+        let err = run_err(&env, &args);
+        assert!(
+            err.contains("Manual 'pets' is disabled (enable it with: utcp enable pets)"),
+            "direct={direct}: {err}"
+        );
+    }
+    run_ok(&env, &["daemon", "stop"]);
 
-    // Deregistering again finds nothing active.
-    assert!(run_ok(&env, &["deregister", "pets"]).contains("was not registered"));
-    // Re-register flags need a source.
+    // Disabling again finds nothing enabled; `deregister` is the same command.
+    assert!(run_ok(&env, &["deregister", "pets"]).contains("was not enabled"));
+    // Flags that need a source.
     assert!(
         run_err(&env, &["register", "pets", "--base-url", "http://x"]).contains("need a source")
     );
 
-    // 2. Re-register without a source: offline, settings (source, headers) restored.
-    let out = run_ok(&env, &["register", "pets"]);
-    assert!(
-        out.contains("Re-registered 'pets' from its saved copy"),
-        "{out}"
-    );
+    // 2. Enable: offline, settings (source, headers, hint) restored.
+    let out = run_ok(&env, &["enable", "pets"]);
+    assert!(out.contains("Enabled 'pets' from its saved copy"), "{out}");
     assert!(run_ok(&env, &["list", "--tools"]).contains("pets."));
     let cfg = read_config(&env);
     assert_eq!(cfg["manuals"]["pets"]["source_url"], spec_url.as_str());
     assert_eq!(cfg["manuals"]["pets"]["headers"]["X-Team"], "blue");
+    assert_eq!(cfg["manuals"]["pets"]["hint"], "pet store");
     assert!(
         cfg.get("deregistered").is_none(),
         "empty deregistered map is not written"
     );
-    assert!(run_err(&env, &["register", "pets"]).contains("already registered"));
-
-    // 3. Deregister then purge an already-deregistered manual: entry and file are both gone.
+    assert!(run_err(&env, &["enable", "pets"]).contains("already enabled"));
+    // The older spelling: `deregister`, then `register <name>` without a source.
     run_ok(&env, &["deregister", "pets"]);
-    assert!(run_ok(&env, &["deregister", "pets", "--purge-cache"]).contains("Purged manual 'pets'"));
+    assert!(run_ok(&env, &["register", "pets"]).contains("Enabled 'pets'"));
+
+    // 3. Disable then purge an already-disabled manual: entry and file are both gone.
+    run_ok(&env, &["disable", "pets"]);
+    assert!(run_ok(&env, &["disable", "pets", "--purge-cache"]).contains("Purged manual 'pets'"));
     assert!(!saved.exists());
     let cfg = read_config(&env);
     assert!(cfg["manuals"].get("pets").is_none());
     assert!(cfg.get("deregistered").is_none());
-    let err = run_err(&env, &["register", "pets"]);
-    assert!(err.contains("No deregistered manual named 'pets'"), "{err}");
+    let err = run_err(&env, &["enable", "pets"]);
+    assert!(err.contains("No disabled manual named 'pets'"), "{err}");
+    assert!(!run_ok(&env, &["list"]).contains("disabled manual"));
 
-    // 4. A saved file with no registry entry (orphan) can be registered by name and purged.
+    // 4. A saved file with no registry entry (orphan) can be enabled by name and purged.
     let stray = env.tmp.path().join("cache/manuals/stray.utcp.json");
     run_ok(
         &env,
@@ -738,11 +785,11 @@ async fn deregister_reregister_and_purge_round_trip() {
         ],
     );
     assert!(!run_ok(&env, &["list", "--tools"]).contains("stray."));
-    let err = run_err(&env, &["register", "nope"]);
-    assert!(err.contains("available: stray"), "{err}");
-    run_ok(&env, &["register", "stray"]);
+    let err = run_err(&env, &["enable", "nope"]);
+    assert!(err.contains("disabled or saved: stray"), "{err}");
+    run_ok(&env, &["enable", "stray"]);
     assert!(run_ok(&env, &["list", "--tools"]).contains("stray."));
-    run_ok(&env, &["deregister", "stray", "--purge-cache"]);
+    run_ok(&env, &["disable", "stray", "--purge-cache"]);
     assert!(!stray.exists());
     assert!(!run_ok(&env, &["list", "--tools"]).contains("stray."));
 }
@@ -832,19 +879,19 @@ async fn manual_hints_flow_into_the_installed_skill_description() {
         "pet store demo"
     );
 
-    // 5. Deregistered: dropped from the skill, hint kept and editable; re-register --hint wins.
-    run_ok(&env, &["deregister", "pets"]);
+    // 5. Disabled: dropped from the skill, hint kept and editable; enable --hint wins.
+    run_ok(&env, &["disable", "pets"]);
     assert!(!installed_skill_description(&env).contains("pets"));
     let out = run_ok(&env, &["set-hint", "pets", "old pets"]);
-    assert!(out.contains("deregistered"), "{out}");
+    assert!(out.contains("disabled"), "{out}");
     assert_eq!(
         read_config(&env)["deregistered"]["pets"]["hint"],
         "old pets"
     );
-    run_ok(&env, &["register", "pets"]);
+    run_ok(&env, &["enable", "pets"]);
     assert!(installed_skill_description(&env).contains("pets (old pets)"));
-    run_ok(&env, &["deregister", "pets"]);
-    let out = run_ok(&env, &["register", "pets", "--hint", "pets v2"]);
+    run_ok(&env, &["disable", "pets"]);
+    let out = run_ok(&env, &["enable", "pets", "--hint", "pets v2"]);
     assert!(out.contains("Hint      : pets v2"), "{out}");
     assert!(installed_skill_description(&env).contains("other, pets (pets v2))"));
 

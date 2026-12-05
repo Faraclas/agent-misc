@@ -2,7 +2,7 @@
 name: utcp-admin
 description: >-
   Change this machine's utcp setup: add, stage, promote, refresh or remove APIs and MCP servers (register, stage,
-  import-mcp, deregister), set manual hints and secrets, check OAuth sign-ins, restart the utcp daemon or a stuck
+  import-mcp, disable, enable), set manual hints and secrets, check OAuth sign-ins, restart the utcp daemon or a stuck
   local MCP server, and find out why utcp calls fail. To find and call tools, use the utcp-tools skill instead.
 ---
 
@@ -17,7 +17,7 @@ MCP servers. A change you make here changes them for all agents.
 ## Rules
 
 - Add, stage, promote, roll back, refresh or remove manuals only when the user asks for it.
-- Ask the user before `{{BIN_NAME}} deregister` (with or without `--purge-cache`) and before
+- Ask the user before `{{BIN_NAME}} disable` (with or without `--purge-cache`) and before
   `{{BIN_NAME}} daemon stop` or `daemon restart`: they affect every agent, and a daemon restart fails other agents'
   calls in progress. Restarting one hung local MCP server (`daemon restart-server`) needs no permission.
 - Secrets: write `${VAR}` placeholders in `-H` and `-e`, single-quoted. Ask the user to add `VAR=value` to
@@ -55,6 +55,7 @@ MCP servers. A change you make here changes them for all agents.
 {{BIN_NAME}} import <url_or_file> -o <file.utcp.json> # write a manual file without registering it
 {{BIN_NAME}} set-hint <name> '<few words>'       # add or change a hint (get-hint [<name>] shows them)
 {{BIN_NAME}} list                                # the manuals, their tool counts and hints
+{{BIN_NAME}} list --disabled                     # the disabled manuals (enable <name> turns one back on)
 {{BIN_NAME}} log recent --failed                 # recent failed calls with their full errors
 {{BIN_NAME}} log stats                           # first-try success, failing tools, searched words no tool has
 {{BIN_NAME}} daemon servers                      # local MCP servers: state, PID, uptime, restarts
@@ -82,7 +83,7 @@ MCP servers. A change you make here changes them for all agents.
   whose definition breaks the MCP spec; the other tools work.
 - Local MCP servers (imported with `--command`) run inside the daemon, start on first use and are shared by every
   agent. A restart or stop fails the calls waiting on that server at once ("was stopped on request"), including
-  other agents' calls. To keep a server off for good, ask the user before `{{BIN_NAME}} deregister <name>`.
+  other agents' calls. To keep a server off for good, ask the user before `{{BIN_NAME}} disable <name>`.
 
 ## Full Guide
 

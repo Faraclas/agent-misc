@@ -16,7 +16,7 @@ A fast, cross-platform (Linux & Windows), Zero-MCP **Universal Tool Calling Prot
   unclear name is for. Hint words are searchable too (`utcp search "library docs"` finds `context7` tools).
 - **Agents Can Manage utcp Themselves:** `utcp sync-ides` installs two skills. `utcp-tools` finds and calls tools;
   `utcp-admin` changes the setup (register, import, secrets, the daemon, local MCP servers, failed calls) and asks the
-  user before changes that affect every agent, such as `deregister` or a daemon restart. Next to it sits the
+  user before changes that affect every agent, such as `disable` or a daemon restart. Next to it sits the
   [operating guide](./docs/operating.md), the same reference for people and agents.
 - **Back-End Context Window Protection:**
   - **Auto-Compact JSON:** Single-line minified JSON emitted automatically for agent callers (`--pretty` for indented
@@ -52,7 +52,7 @@ A fast, cross-platform (Linux & Windows), Zero-MCP **Universal Tool Calling Prot
   resolved for discovery but saved as placeholders, so no secret lands in the manual. Many agents can call one stdio
   server at once: each gets its own answer, a stuck call times out after 60 s, and a crashed server restarts on the
   next call. Servers started through `npx` or `uvx` are stopped with their whole process tree (SIGTERM first, then
-  SIGKILL after 2 s), so none are left running after discovery, `deregister` or `daemon stop`. A `docker run -i`
+  SIGKILL after 2 s), so none are left running after discovery, `disable` or `daemon stop`. A `docker run -i`
   container stops when its stdin closes or it gets the forwarded SIGTERM; one that ignores both keeps running, so
   add `--init` for such servers. utcp speaks both MCP protocol eras: the current `2026-07-28` one (no session; Google
   Workspace's servers) and the older ones, finds out which a server speaks at import, and saves it in the manual.
@@ -80,8 +80,9 @@ A fast, cross-platform (Linux & Windows), Zero-MCP **Universal Tool Calling Prot
   an OAuth 2.0 public client (browser with PKCE, or a device code) for a profile you define in `oauth.toml`; one
   sign-in serves every agent, and calls get a current token, refreshed automatically. Tokens are encrypted on disk
   with a key kept in the OS keyring (or, chosen explicitly, a key file). utcp ships no client IDs.
-- **Manual Lifecycle:** `utcp deregister` takes a manual out of search but keeps its settings, hint, and saved copy;
-  `utcp register <name>` (no source) brings it back offline; `--purge-cache` deletes it for good.
+- **Manual Lifecycle:** `utcp disable` takes a manual out of search and calls but keeps its settings, hint, and saved
+  copy; `utcp enable <name>` turns it back on offline; `utcp list --disabled` shows the disabled ones; `--purge-cache`
+  deletes a manual for good.
 - **Staging:** `utcp stage` adds a manual (or a new version of one) without agents seeing it. `utcp diff` shows the
   tools it adds and removes and what changed in each other tool (description, inputs, method, URL, auth),
   `utcp search --staged` shows whether agents will find them, `utcp call --staged` tests them with the real secrets,
@@ -94,8 +95,9 @@ A fast, cross-platform (Linux & Windows), Zero-MCP **Universal Tool Calling Prot
   checked the same way, field by field. A `batch` refuses unknown item keys and duplicate ids, and exits with status
   2 when any item failed.
 - **6-Tab Companion TUI (`utcp ui`):** Interactive `ratatui` interface: 1 Manuals (`h` edits a hint, `a` shows
-  deregistered manuals), 2 Search (`t` tries the selected tool: dry run or real call), 3 Import (OpenAPI / UTCP specs
-  or MCP servers by URL or command, `m` switches), 4 Settings & Skills, 5 Live Activity (`Enter` shows a failed call's
+  all, then only the disabled manuals), 2 Search (`t` tries the selected tool: dry run or real call), 3 Import
+  (OpenAPI / UTCP specs or MCP servers by URL or command, `m` switches), 4 Settings & Skills, 5 Live Activity (`Enter`
+  shows a failed call's
   error, with secrets redacted), and 6 Daemon Monitor (the `--user` daemon and the media spool). `?` opens help for
   the current tab.
 
@@ -141,10 +143,11 @@ utcp import-mcp everything --command npx --arg -y --arg @modelcontextprotocol/se
 # Secrets: pass placeholders; values come from ~/.config/utcp/.env, your shell, or a secrets command
 utcp import-mcp demo --command /usr/bin/some-mcp -e 'API_KEY=${DEMO_API_KEY}' --register
 
-# Take a manual out of search (settings + saved copy kept), restore it offline, or delete it for good
-utcp deregister myagent
-utcp register myagent
-utcp deregister myagent --purge-cache
+# Turn a manual off (settings + saved copy kept), see the disabled ones, turn it back on, or delete it for good
+utcp disable myagent
+utcp list --disabled
+utcp enable myagent
+utcp disable myagent --purge-cache
 
 # Stage a manual to review and test it before agents see it, then make it active (or discard it)
 utcp stage petstore ./petstore.utcp.json --hint 'pet store demo API'

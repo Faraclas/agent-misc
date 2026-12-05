@@ -6,8 +6,9 @@ description: >-
   a request names one of these manuals or needs one of these services, instead of `--help` probing or scratch files.
 ---
 
-<!-- Written by utcp from its built-in template and your registered manuals; edits here are overwritten. Change
-manuals and hints with `{{BIN_NAME}} register`, `promote`, `deregister` or `set-hint`, which update this file. -->
+<!-- Written by utcp from its built-in template and your registered manuals; edits here are overwritten.
+Change manuals and hints with `{{BIN_NAME}} register`, `promote`, `disable`, `enable` or `set-hint`, which update
+this file. -->
 
 # Calling Tools with `{{BIN_NAME}}`
 
