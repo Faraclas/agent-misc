@@ -474,7 +474,9 @@ enum Commands {
         #[arg(long)]
         purge_cache: bool,
     },
-    /// Re-fetch registered manuals from their source URLs and rebuild `search_index.bin`
+    /// Re-fetch registered manuals from their source URLs (or ask their MCP server again) and rebuild
+    /// `search_index.bin`. With `--check`, only compare: list the tools the source added, removed or
+    /// changed since the manual was saved, write nothing, and exit with status 2 when any differ
     Refresh {
         /// Manual names, or prefixes such as 'azdo_*' (quote them for the shell)
         #[arg(conflicts_with = "all")]
@@ -482,6 +484,12 @@ enum Commands {
         /// Refresh every registered manual
         #[arg(long)]
         all: bool,
+        /// Compare with the source instead of refreshing (an audit for new or changed tools)
+        #[arg(long)]
+        check: bool,
+        /// With `--check`: the comparison as JSON
+        #[arg(long, requires = "check")]
+        json: bool,
     },
     /// Control opt-in disk activity logging (`activity.jsonl` + `.bak`)
     Log {
@@ -688,6 +696,10 @@ fn main() {
             eprintln!("utcp: {failed}");
             std::process::exit(2);
         }
+        if let Some(differ) = err.downcast_ref::<ManualsDiffer>() {
+            eprintln!("utcp: {differ}");
+            std::process::exit(2);
+        }
         // The server asks the calling agent to approve (rule `agent`): the question on stdout,
         // exit status 3; the agent repeats the call with `--approve <choice>`.
         if let Some(question) = utcp_core::approvals::approval_required_in(&format!("{err:#}")) {
@@ -698,6 +710,82 @@ fn main() {
         std::process::exit(1);
     }
 }
+
+/// `utcp refresh --check`: per manual, what its source added, removed or changed; exit status 2
+/// when any manual differs or could not be checked.
+fn print_manual_checks(checks: &[utcp_core::catalog::ManualCheck], json: bool) -> Result<()> {
+    if json {
+        println!("{}", serde_json::to_string_pretty(checks)?);
+    } else {
+        for c in checks {
+            if let Some(e) = &c.error {
+                println!("{}: could not check: {e}", c.name);
+                continue;
+            }
+            if c.up_to_date() {
+                println!("{}: up to date ({} tools)", c.name, c.tool_count);
+            } else {
+                println!(
+                    "{}: {} added, {} removed, {} changed, {} unchanged (update with: utcp refresh {})",
+                    c.name,
+                    c.added.len(),
+                    c.removed.len(),
+                    c.changed.len(),
+                    c.unchanged,
+                    c.name
+                );
+                for t in &c.added {
+                    println!("  + {t}");
+                }
+                for t in &c.removed {
+                    println!("  - {t}");
+                }
+                for t in &c.changed {
+                    println!("  ~ {}: {}", t.tool, t.what.join("; "));
+                }
+            }
+            for w in &c.warnings {
+                println!("  left out: {w}");
+            }
+        }
+    }
+    let differ: Vec<String> = checks
+        .iter()
+        .filter(|c| !c.up_to_date())
+        .map(|c| c.name.clone())
+        .collect();
+    if differ.is_empty() {
+        Ok(())
+    } else {
+        Err(ManualsDiffer {
+            differ,
+            total: checks.len(),
+        }
+        .into())
+    }
+}
+
+/// `utcp refresh --check` found manuals that differ from their source (or could not read it).
+/// `main` exits with 2, like a batch with failed items.
+#[derive(Debug)]
+struct ManualsDiffer {
+    differ: Vec<String>,
+    total: usize,
+}
+
+impl std::fmt::Display for ManualsDiffer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} of {} manuals differ from their source or could not be checked: {}",
+            self.differ.len(),
+            self.total,
+            self.differ.join(", ")
+        )
+    }
+}
+
+impl std::error::Error for ManualsDiffer {}
 
 /// Some items of a `utcp batch` failed. Their results (with `error`) are already printed; `main`
 /// exits with 2 so a script sees it without reading every item.
@@ -1878,9 +1966,21 @@ fn run_cli() -> Result<()> {
 
         Commands::Enable { name, hint } => enable_manual(&paths, &name, hint.as_deref()),
 
-        Commands::Refresh { names, all } => {
+        Commands::Refresh {
+            names,
+            all,
+            check,
+            json,
+        } => {
             require_target(&paths, "refresh", &names, all)?;
             let rt = build_tokio_runtime()?;
+            if check {
+                let checks = block_on_interruptible(
+                    &rt,
+                    utcp_core::catalog::check_manuals(&paths, &names),
+                )??;
+                return print_manual_checks(&checks, json);
+            }
             let summaries = block_on_interruptible(&rt, refresh_manuals(&paths, &names))??;
             notify_daemon_reload(&paths);
             for s in summaries {

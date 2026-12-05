@@ -244,6 +244,14 @@ touched. Every call is a separate `utcp` process with a unique input, and every 
 failures, wrong answers and latency per workload plus the daemon's peak memory, and exits 1 on any failure. Needs
 Python 3.8+ and Node.js.
 
+## Tool Audit (On Demand)
+
+`utcp refresh --check <name>...` compares registered manuals with their sources without changing anything: tools
+added, removed or changed since a manual was saved (exit status 2 when any differ). For Google's Workspace MCP
+servers, [`tests/live/google_tools.py`](./tests/live/google_tools.py) also checks Google's tool lists against the
+tools we expect ([`google_tools.expected.json`](./tests/live/google_tools.expected.json)), so a tool Google adds
+is noticed before a release. It needs no sign-in.
+
 ## Architecture & Full Specification
 
 See [`docs/operating.md`](./docs/operating.md) for day-to-day use (setup, adding tools, the daemon, local MCP

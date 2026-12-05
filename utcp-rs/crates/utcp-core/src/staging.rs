@@ -383,7 +383,7 @@ pub fn list_staged(paths: &UtcpPaths) -> Result<Vec<StagedManual>> {
 }
 
 /// The tools of staged manual `name` and of the manual it replaces (empty when none), by name, as saved.
-type ToolMap = BTreeMap<String, serde_json::Value>;
+pub type ToolMap = BTreeMap<String, serde_json::Value>;
 fn staged_and_old_tools(
     paths: &UtcpPaths,
     registry: &UtcpRegistryConfig,
@@ -398,12 +398,7 @@ fn staged_and_old_tools(
             let bytes = fs::read(entry_file(paths, name, e)).ok()?;
             serde_json::from_slice(&bytes).ok()
         });
-    let as_map = |m: &CachedUtcpManual| -> ToolMap {
-        m.tools
-            .iter()
-            .map(|t| (t.name.clone(), serde_json::to_value(t).unwrap_or_default()))
-            .collect()
-    };
+    let as_map = tool_map;
     Ok((
         as_map(&staged),
         old.as_ref().map(as_map).unwrap_or_default(),
@@ -628,40 +623,60 @@ pub fn diff_staged(paths: &UtcpPaths, names: &[String]) -> Result<Vec<ManualDiff
             .get(&n)
             .or_else(|| registry.deregistered.get(&n));
         let (new_tools, old_tools) = staged_and_old_tools(paths, &registry, &n)?;
-        let new_names: BTreeSet<&String> = new_tools.keys().collect();
-        let old_names: BTreeSet<&String> = old_tools.keys().collect();
-        let added = new_names
-            .difference(&old_names)
-            .map(|s| s.to_string())
-            .collect();
-        let removed = old_names
-            .difference(&new_names)
-            .map(|s| s.to_string())
-            .collect();
-        let both: Vec<&String> = new_names.intersection(&old_names).copied().collect();
-        let changed: Vec<ToolChange> = both
-            .iter()
-            .filter_map(|t| {
-                let (old, new) = (old_tools.get(*t)?, new_tools.get(*t)?);
-                (old != new).then(|| ToolChange {
-                    tool: t.to_string(),
-                    what: tool_changes(old, new),
-                })
-            })
-            .collect();
+        let (added, removed, changed, unchanged) = compare_tools(&old_tools, &new_tools);
         out.push(ManualDiff {
             name: n.clone(),
             replaces,
             tool_count: new_tools.len(),
             added,
             removed,
-            unchanged: both.len() - changed.len(),
+            unchanged,
             changed,
             hint_before: old_entry.and_then(|e| e.hint.clone()),
             hint_after: registry.staged.get(&n).and_then(|e| e.hint.clone()),
         });
     }
     Ok(out)
+}
+
+/// The tools of a manual, by name, as saved.
+pub fn tool_map(manual: &CachedUtcpManual) -> ToolMap {
+    manual
+        .tools
+        .iter()
+        .map(|t| (t.name.clone(), serde_json::to_value(t).unwrap_or_default()))
+        .collect()
+}
+
+/// How the tools `old` became `new`: added, removed and changed tool names (with what changed), and
+/// how many are unchanged.
+pub fn compare_tools(
+    old: &ToolMap,
+    new: &ToolMap,
+) -> (Vec<String>, Vec<String>, Vec<ToolChange>, usize) {
+    let new_names: BTreeSet<&String> = new.keys().collect();
+    let old_names: BTreeSet<&String> = old.keys().collect();
+    let added = new_names
+        .difference(&old_names)
+        .map(|s| s.to_string())
+        .collect();
+    let removed = old_names
+        .difference(&new_names)
+        .map(|s| s.to_string())
+        .collect();
+    let both: Vec<&String> = new_names.intersection(&old_names).copied().collect();
+    let changed: Vec<ToolChange> = both
+        .iter()
+        .filter_map(|t| {
+            let (o, n) = (old.get(*t)?, new.get(*t)?);
+            (o != n).then(|| ToolChange {
+                tool: t.to_string(),
+                what: tool_changes(o, n),
+            })
+        })
+        .collect();
+    let unchanged = both.len() - changed.len();
+    (added, removed, changed, unchanged)
 }
 
 /// Make the staged manuals `names` selects (every one when empty) active. With `keep`, the registration each replaces

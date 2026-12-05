@@ -2099,6 +2099,128 @@ pub fn select_manual_names<'a>(
     Ok(out.into_iter().collect())
 }
 
+/// A registered manual as its source gives it now: from its recorded `source_url`, or for an
+/// `import-mcp` manual by asking the MCP server again. Returns the manual, its source, and the
+/// warnings of MCP discovery. Writes nothing.
+async fn fresh_manual(
+    paths: &UtcpPaths,
+    name: &str,
+    entry: &RegisteredManualEntry,
+    cached_path: &Path,
+) -> Result<(CachedUtcpManual, String, Vec<String>)> {
+    // An `import-mcp` manual is refreshed by asking its MCP server again: its registered
+    // source is only the saved copy.
+    let saved = fs::read(cached_path)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<CachedUtcpManual>(&b).ok());
+    let mcp_import = saved.as_ref().and_then(|m| saved_mcp_import(m, name));
+    match (mcp_import, saved) {
+        (Some(prov), Some(saved)) => {
+            let source = saved.meta.source_url;
+            let (manual, warnings) = discover_mcp_manual(paths, name, &prov?, &source).await?;
+            Ok((manual, source, warnings))
+        }
+        _ => {
+            let (bytes, resolved_source) =
+                fetch_source_bytes(paths, name, &entry.source_url, &entry.headers).await?;
+            let manual = convert_bytes_to_cached_manual(
+                &bytes,
+                name,
+                &resolved_source,
+                entry.base_url.as_deref(),
+                &entry.headers,
+            )?;
+            Ok((manual, resolved_source, Vec::new()))
+        }
+    }
+}
+
+fn cached_path_of(paths: &UtcpPaths, name: &str, entry: &RegisteredManualEntry) -> PathBuf {
+    entry
+        .cached_file
+        .as_ref()
+        .map(PathBuf::from)
+        .unwrap_or_else(|| paths.cached_manual_path(name))
+}
+
+/// One manual compared with what its source gives now (`utcp refresh --check`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ManualCheck {
+    pub name: String,
+    /// Tools in the source now.
+    pub tool_count: usize,
+    pub added: Vec<String>,
+    pub removed: Vec<String>,
+    pub changed: Vec<crate::staging::ToolChange>,
+    pub unchanged: usize,
+    /// What the source's discovery left out (MCP tools with an invalid `x-mcp-header`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
+    /// The source could not be read; nothing was compared.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+impl ManualCheck {
+    /// The saved manual matches its source.
+    pub fn up_to_date(&self) -> bool {
+        self.error.is_none()
+            && self.added.is_empty()
+            && self.removed.is_empty()
+            && self.changed.is_empty()
+    }
+}
+
+/// Compares the registered manuals `names` selects (all of them when empty) with what their
+/// sources give now, without writing anything: an audit for tools a server added, removed or
+/// changed since the manual was saved. A source that can't be read is reported per manual.
+pub async fn check_manuals(paths: &UtcpPaths, names: &[String]) -> Result<Vec<ManualCheck>> {
+    let registry = UtcpRegistryConfig::load(paths)?;
+    let names = select_manual_names(registry.manuals.keys(), names, "registered")?;
+    let mut out = Vec::with_capacity(names.len());
+    for name in names {
+        let Some(entry) = registry.manuals.get(&name) else {
+            continue;
+        };
+        let cached_path = cached_path_of(paths, &name, entry);
+        let saved = fs::read(&cached_path)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<CachedUtcpManual>(&b).ok());
+        let old = saved
+            .as_ref()
+            .map(crate::staging::tool_map)
+            .unwrap_or_default();
+        match fresh_manual(paths, &name, entry, &cached_path).await {
+            Ok((manual, _, warnings)) => {
+                let new = crate::staging::tool_map(&manual);
+                let (added, removed, changed, unchanged) =
+                    crate::staging::compare_tools(&old, &new);
+                out.push(ManualCheck {
+                    name,
+                    tool_count: new.len(),
+                    added,
+                    removed,
+                    changed,
+                    unchanged,
+                    warnings,
+                    error: None,
+                });
+            }
+            Err(e) => out.push(ManualCheck {
+                name,
+                tool_count: 0,
+                added: Vec::new(),
+                removed: Vec::new(),
+                changed: Vec::new(),
+                unchanged: 0,
+                warnings: Vec::new(),
+                error: Some(format!("{e:#}")),
+            }),
+        }
+    }
+    Ok(out)
+}
+
 /// Re-fetch and update the registered manuals `names` selects (all of them when empty; see
 /// [`select_manual_names`]) and rebuild `search_index.bin`: from their recorded `source_url`, or for `import-mcp`
 /// manuals by asking the MCP server again.
@@ -2112,40 +2234,10 @@ pub async fn refresh_manuals(paths: &UtcpPaths, names: &[String]) -> Result<Vec<
         let Some(entry) = registry.manuals.get(&name).cloned() else {
             continue;
         };
-        let cached_path = entry
-            .cached_file
-            .as_ref()
-            .map(PathBuf::from)
-            .unwrap_or_else(|| paths.cached_manual_path(&name));
-        // An `import-mcp` manual is refreshed by asking its MCP server again: its registered
-        // source is only the saved copy.
-        let saved = fs::read(&cached_path)
-            .ok()
-            .and_then(|b| serde_json::from_slice::<CachedUtcpManual>(&b).ok());
-        let mcp_import = saved.as_ref().and_then(|m| saved_mcp_import(m, &name));
-        let mut warnings = Vec::new();
-        let (manual, resolved_source) = match (mcp_import, saved) {
-            (Some(prov), Some(saved)) => {
-                let source = saved.meta.source_url;
-                let (manual, found) = discover_mcp_manual(paths, &name, &prov?, &source)
-                    .await
-                    .with_context(|| format!("refreshing '{}'", name))?;
-                warnings = found;
-                (manual, source)
-            }
-            _ => {
-                let (bytes, resolved_source) =
-                    fetch_source_bytes(paths, &name, &entry.source_url, &entry.headers).await?;
-                let manual = convert_bytes_to_cached_manual(
-                    &bytes,
-                    &name,
-                    &resolved_source,
-                    entry.base_url.as_deref(),
-                    &entry.headers,
-                )?;
-                (manual, resolved_source)
-            }
-        };
+        let cached_path = cached_path_of(paths, &name, &entry);
+        let (manual, resolved_source, warnings) = fresh_manual(paths, &name, &entry, &cached_path)
+            .await
+            .with_context(|| format!("refreshing '{}'", name))?;
         let serialized = serde_json::to_vec_pretty(&manual)?;
         write_atomic(&cached_path, &serialized)?;
 

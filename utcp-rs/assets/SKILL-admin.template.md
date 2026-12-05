@@ -53,6 +53,7 @@ MCP servers. A change you make here changes them for all agents.
 {{BIN_NAME}} rollback <name>                     # back to the last known-good version the last promote replaced
 {{BIN_NAME}} rollback --forget <name>...         # drop kept versions never to go back to (active ones unchanged)
 {{BIN_NAME}} refresh <name>...                   # read the manual's source again (--all: every manual)
+{{BIN_NAME}} refresh --check <name>...           # only compare with the source: new, removed, changed tools
 {{BIN_NAME}} import-mcp <name> --url <url> --register --hint '<few words>' # MCP server over HTTP
 {{BIN_NAME}} import-mcp <name> --command <program> --arg <a> --arg <b> --register --hint '<few words>'
 {{BIN_NAME}} import <url_or_file> -o <file.utcp.json> # write a manual file without registering it

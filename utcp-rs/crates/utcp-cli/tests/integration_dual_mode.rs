@@ -1825,8 +1825,46 @@ fn refresh_asks_the_mcp_server_again() {
     assert!(first("growing.stats") < first("growing.echo"), "{hits}");
 
     std::fs::write(&extra_file, "fresh_tool").unwrap();
+    // `--check` audits without writing: the new tool is reported, the saved manual is unchanged,
+    // and the exit status is 2.
+    let before = std::fs::read(&saved).unwrap();
+    let out = env
+        .cmd()
+        .args(["refresh", "--check", "growing"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        text.contains("growing: 1 added, 0 removed, 0 changed, 4 unchanged")
+            && text.contains("  + fresh_tool"),
+        "{text}"
+    );
+    assert_eq!(
+        std::fs::read(&saved).unwrap(),
+        before,
+        "--check writes nothing"
+    );
+    let checks: Value = serde_json::from_slice(
+        &env.cmd()
+            .args(["refresh", "--check", "growing", "--json"])
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap();
+    assert_eq!(checks[0]["added"], json!(["fresh_tool"]));
+
     let out = run_ok(&env, &["refresh", "growing"]);
     assert!(out.contains("Refreshed 'growing' (5 tools"), "{out}");
+    assert!(
+        run_ok(&env, &["refresh", "--check", "growing"]).contains("growing: up to date (5 tools)")
+    );
     assert_eq!(
         annotations(),
         expected(&["echo", "stats", "silent", "crash", "fresh_tool"])

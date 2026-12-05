@@ -651,6 +651,7 @@ longest now prints 5.7 KB.
 ## 4. Changing and Removing Manuals
 
 ```sh
+utcp refresh --check <name>...      # only compare with the source: tools added, removed, changed (exit 2 if any)
 utcp refresh <name>...              # fetch the manual again from its source, or ask its MCP server again
                                     # (picks up new endpoints or tools; --all: every manual)
 utcp set-hint <name> '<few words>'  # add or change a hint; --clear removes it
@@ -862,6 +863,7 @@ The source is at <https://github.com/Faraclas/agent-misc> in the `utcp-rs/` fold
 ```sh
 cargo test --workspace            # offline tests; needs Node.js for the mock MCP servers
 python3 tests/load/hammer.py      # on-demand load test: many agents calling one daemon at once
+python3 tests/live/google_tools.py  # on-demand: do Google's MCP servers list the tools we expect?
 ```
 
 Before changing code, read `utcp-rs/AGENTS.md`: a change to a command, flag, path or behavior must update the
