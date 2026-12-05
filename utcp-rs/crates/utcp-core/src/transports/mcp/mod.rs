@@ -55,6 +55,20 @@ fn rpc_error(e: &anyhow::Error) -> Option<&Value> {
     e.downcast_ref::<RpcError>().map(|r| &r.0)
 }
 
+/// What a JSON-RPC answer says about a failure: an error's message, or the text of a result.
+fn rpc_explanation(msg: &Value) -> Option<String> {
+    if let Some(message) = msg.pointer("/error/message").and_then(Value::as_str) {
+        return Some(message.to_string());
+    }
+    let texts: Vec<&str> = msg
+        .pointer("/result/content")?
+        .as_array()?
+        .iter()
+        .filter_map(|c| c.get("text").and_then(Value::as_str))
+        .collect();
+    (!texts.is_empty()).then(|| texts.join(" "))
+}
+
 /// The JSON-RPC error behind `e` when it is one only modern servers send.
 fn modern_rpc_error(e: &anyhow::Error) -> Option<&Value> {
     rpc_error(e).filter(|err| {
@@ -1070,7 +1084,16 @@ impl McpTransport {
         let response = crate::transports::rate_limit::reject_rate_limited(response).await?;
 
         if !response.status().is_success() {
-            return Err(anyhow!("MCP request failed: {}", response.status()));
+            let status = response.status();
+            // Servers such as Google's People server explain the refusal in a JSON-RPC body.
+            let body = response.bytes().await.unwrap_or_default();
+            let why = Self::parse_mcp_http_body(&body)
+                .ok()
+                .and_then(|msg| rpc_explanation(&msg));
+            return Err(match why {
+                Some(why) => anyhow!("MCP request failed: {status}: {why}"),
+                None => anyhow!("MCP request failed: {status}"),
+            });
         }
 
         let body_bytes = response.bytes().await?;
@@ -1615,6 +1638,22 @@ mod tests {
     use axum::{extract::Json, http::HeaderValue, routing::post, Router};
     use bytes::Bytes;
     use serde_json::json;
+
+    #[test]
+    fn failed_http_answers_keep_the_servers_explanation() {
+        assert_eq!(
+            rpc_explanation(
+                &json!({"jsonrpc": "2.0", "id": 1, "result": {"isError": true,
+                "content": [{"type": "text", "text": "Request had insufficient authentication scopes."}]}})
+            ),
+            Some("Request had insufficient authentication scopes.".to_string())
+        );
+        assert_eq!(
+            rpc_explanation(&json!({"error": {"code": -32000, "message": "No valid session"}})),
+            Some("No valid session".to_string())
+        );
+        assert_eq!(rpc_explanation(&json!({"result": {}})), None);
+    }
 
     #[test]
     fn apply_auth_adds_expected_headers() {
