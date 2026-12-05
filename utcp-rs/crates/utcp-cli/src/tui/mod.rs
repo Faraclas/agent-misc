@@ -5244,8 +5244,19 @@ mod tests {
         assert!(screen.contains("MCP server: https:// URL"), "{screen}");
         assert!(screen.contains("empty = 'context7'"), "{screen}");
         assert!(screen.contains("Headers (optional)"), "{screen}");
-        let default_output = format!("imports{}context7.utcp", std::path::MAIN_SEPARATOR);
-        assert!(screen.contains(&default_output), "{screen}");
+        // The default output is under the cache folder; on screen the title is cut at the screen's
+        // width (a long temp folder, as in a Portage build, cuts it early), so check the path itself
+        // and that the title shows where it starts.
+        let default_output = app.default_import_output("context7");
+        assert!(
+            default_output.ends_with(std::path::Path::new("imports").join("context7.utcp.json")),
+            "{}",
+            default_output.display()
+        );
+        assert!(
+            screen.contains("Output file (optional; empty = "),
+            "{screen}"
+        );
 
         handle_key(&mut app, KeyCode::Char('m'));
         assert_eq!(app.import_mode, ImportMode::Spec);
