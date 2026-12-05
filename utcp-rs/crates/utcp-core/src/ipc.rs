@@ -324,6 +324,11 @@ pub struct DaemonServerState {
     requests_served: AtomicU64,
     last_activity_unix_secs: AtomicU64,
     shutdown_tx: watch::Sender<bool>,
+    /// One reload at a time. A reload reads the config and manuals off the async threads and then
+    /// swaps them in; two overlapping reloads could finish in the wrong order, and one that began
+    /// while `register` was still writing (started by the file watcher) would then replace the
+    /// complete catalog that the CLI's own reload request loaded after its writes.
+    reload_lock: tokio::sync::Mutex<()>,
 }
 
 fn now_unix_secs() -> u64 {
@@ -523,10 +528,12 @@ impl DaemonServerState {
             requests_served: AtomicU64::new(0),
             last_activity_unix_secs: AtomicU64::new(now_unix_secs()),
             shutdown_tx,
+            reload_lock: tokio::sync::Mutex::new(()),
         })
     }
 
     pub async fn reload(&self) -> Result<(usize, usize)> {
+        let _one_at_a_time = self.reload_lock.lock().await;
         let (pushed, previous_secrets) = {
             let guard = self.catalog.read().await;
             (guard.pushed_shell_env.clone(), guard.secrets.clone())
@@ -1625,14 +1632,26 @@ pub fn sync_caller_env_to_daemon(paths: &UtcpPaths) -> Result<Option<EnvReloadSu
     }
 }
 
-/// Notify a running daemon to reload its in-memory catalog (no-op if daemon is stopped).
+/// Tells a running daemon to reload the registry and manuals, and waits until it has. Call it after
+/// every write is finished. No daemon is fine (the next start loads the files); a daemon that
+/// can't reload is reported on stderr, so a change it doesn't see yet is never silent.
 pub fn notify_daemon_reload(paths: &UtcpPaths) {
     let req = IpcRequest {
         caller: "cli".into(),
         force_log: false,
         command: IpcCommand::Reload,
     };
-    let _ = try_send_ipc_sync(paths, &req);
+    match try_send_ipc_sync(paths, &req) {
+        Ok(None) | Ok(Some(IpcResponse::Ok { .. })) => {}
+        Ok(Some(IpcResponse::Error { message })) => eprintln!(
+            "utcp: the daemon could not reload, so it still uses the previous manuals: {message}. \
+             Fix that, then run `utcp daemon restart`."
+        ),
+        Err(e) => eprintln!(
+            "utcp: the daemon was not told about this change ({e:#}); it may use the previous manuals \
+             until `utcp daemon restart`."
+        ),
+    }
 }
 
 /// Run the local IPC daemon in the foreground until shutdown signal or optional idle timeout.

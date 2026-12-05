@@ -316,7 +316,10 @@ the single machine-wide user daemon maintains:
 - **In-Memory Search Index & Parsed Manuals:** Pre-parsed in the shared `Arc<DaemonServerState>` (catalog behind a
   `RwLock`), automatically reloaded via
   `notify` whenever `.utcp_config.json` or `manuals/*.utcp.json` changes on disk. Zero file reads or JSON parsing during
-  `list`, `search`, or `call`.
+  `list`, `search`, or `call`. Commands that change manuals (`register`, `promote`, ...) also send a `Reload` request
+  once their writes are done and wait for it, so the next call sees the change. Reloads run one at a time
+  (`reload_lock`), so one the file watcher started mid-write can't finish last and swap in an older catalog (issue
+  026). A reload that fails, or a request that can't reach the daemon, is reported on the CLI's stderr.
 - **User Environment & Live `reload-env` Synchronization:**
   - **Allow-list, not a copy of the environment:** the daemon keeps in RAM only the variables registered manuals can
     read: every `${VAR}` placeholder in a tool's provider or call template and every `required_env_vars` entry,

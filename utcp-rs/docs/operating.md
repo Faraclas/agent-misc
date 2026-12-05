@@ -610,10 +610,11 @@ utcp deregister <name> --purge-cache  # delete it for good, with any staged copy
 ```
 
 Registering, deregistering, promoting, rolling back and hint changes reload the daemon and rewrite the installed
-account-wide (`--global`) agent skills, whose description lists the registered manuals. Agents see the new list in
-their next session. Project copies made with `utcp sync-ides --workspace <dir>` are not rewritten; run that command
-again. To update a manual you depend on, consider `utcp stage` (section 3) instead of `refresh` or `register`, so
-you can check what changes first.
+account-wide (`--global`) agent skills, whose description lists the registered manuals. The command waits for the
+reload, so the next call already sees the change; if the daemon can't reload, the command says so on stderr (fix the
+cause, then `utcp daemon restart`). Agents see the new list in their next session. Project copies made with
+`utcp sync-ides --workspace <dir>` are not rewritten; run that command again. To update a manual you depend on,
+consider `utcp stage` (section 3) instead of `refresh` or `register`, so you can check what changes first.
 
 ## 5. The Daemon
 

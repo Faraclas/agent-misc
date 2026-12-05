@@ -30,7 +30,6 @@ keyring-core.workspace = true
 notify.workspace = true
 oauth2.workspace = true
 once_cell.workspace = true
-pin-project.workspace = true
 regex.workspace = true
 reqwest.workspace = true
 ring.workspace = true

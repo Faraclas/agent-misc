@@ -2146,6 +2146,53 @@ async fn spawn_bearer_only_spec() -> String {
     format!("http://{addr}/openapi.json")
 }
 
+/// A manual is in the daemon's catalog as soon as `register` returns, also while other registers
+/// run (the daemon's file watcher reloads too). Before 0.4.0, overlapping reloads could finish in the
+/// wrong order: 5 of 680 `list` calls right after `register` missed the manual with 0.2.9, 0 of 680
+/// with one reload at a time (measured 2026-12-05). A small version of that run, as a guard.
+#[test]
+fn a_registered_manual_is_in_the_daemon_at_once() {
+    let env = Arc::new(IsolatedEnv::new());
+    let spec = env.tmp.path().join("spec.json");
+    std::fs::write(
+        &spec,
+        json!({
+            "openapi": "3.0.3",
+            "info": {"title": "T", "version": "1"},
+            "servers": [{"url": "http://127.0.0.1:9"}],
+            "paths": {"/x": {"get": {
+                "operationId": "get_x",
+                "summary": "Get x.",
+                "responses": {"200": {"description": "x"}}
+            }}}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    run_ok(&env, &["daemon", "start"]);
+    let workers: Vec<_> = (0..3)
+        .map(|w| {
+            let env = env.clone();
+            let spec = spec.display().to_string();
+            std::thread::spawn(move || {
+                for i in 0..8 {
+                    let name = format!("m{w}_{i}");
+                    run_ok(&env, &["register", &name, &spec]);
+                    let listed = run_ok(&env, &["list", &name]);
+                    assert!(
+                        listed.contains("get_x"),
+                        "{name} missing right after register"
+                    );
+                }
+            })
+        })
+        .collect();
+    for w in workers {
+        w.join().unwrap();
+    }
+    run_ok(&env, &["daemon", "stop"]);
+}
+
 /// `node` from `PATH`, linked into `<tmp>/My Tools (x86)/` (no parentheses on Unix, where the command
 /// check refuses them), and returned as that absolute path.
 fn node_in_folder_with_awkward_name(env: &IsolatedEnv) -> String {
