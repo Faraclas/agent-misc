@@ -1,0 +1,9 @@
+{
+  "repository": "microsoftgraph/msgraph-metadata",
+  "commit": "ecf8ae31295b715e4a624febde79d71112814d23",
+  "commit_date": "2026-12-01T16:53:52Z",
+  "file": "openapi/v1.0/openapi.yaml",
+  "api_version": "v1.0",
+  "sha256": "bd6385c5eb3df05a69da5f39359d9df61a44d0032d9b2234a97f4c29c0826d4d",
+  "length": 44946464
+}

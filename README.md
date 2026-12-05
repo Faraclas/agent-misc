@@ -95,6 +95,37 @@ A generator that turns GitHub's OpenAPI description of the REST API (version 202
 Docs: [README](./github-manuals/README.md), [operating guide](./github-manuals/docs/operating.md),
 [specification](./github-manuals/docs/github-manuals-spec.md), [contributor rules](./github-manuals/AGENTS.md).
 
+### [`ms-graph-manuals/`](./ms-graph-manuals/)
+
+A generator that turns Microsoft's OpenAPI description of Microsoft Graph REST API v1.0 into twelve utcp HTTP manuals
+(`msgraph_files`, `msgraph_search`, `msgraph_sites`, `msgraph_excel`, `msgraph_onenote`, `msgraph_mail`,
+`msgraph_calendar`, `msgraph_teams`, `msgraph_meetings`, `msgraph_presence`, `msgraph_tasks`, `msgraph_users`), so
+agents reach Microsoft 365 through `utcp` instead of MCP servers.
+
+- **Verified source, fast subset slicing:** downloads `microsoftgraph/msgraph-metadata` (`openapi/v1.0/openapi.yaml`,
+  ~45 MB) at a pinned commit, checks its SHA-256, and slices only the referenced routes and component schemas in under
+  a second. Nothing from Microsoft is stored in this repository.
+- **Safe file transfers and optimistic concurrency:** 220 tools covering OneDrive, SharePoint, Microsoft Lists, Excel
+  workbooks, OneNote HTML pages, Outlook mail and calendars, Teams channels and chats, meeting VTT transcripts and
+  recordings, live presence, Planner, To Do, and unified KQL search; file uploads enforce
+  `@microsoft.graph.conflictBehavior=fail` (`409`) or mandatory `If-Match` ETag guards (`412`), plus PDF export.
+  `--read-only` omits write tools.
+- **One static binary** (Rust), offline tests in CI, release archives for Linux and Windows; pairs natively with `utcp`
+  0.3.0+ built-in OAuth 2.0 sign-in (`utcp auth`).
+
+Docs: [README](./ms-graph-manuals/README.md), [operating guide](./ms-graph-manuals/docs/operating.md),
+[specification](./ms-graph-manuals/docs/ms-graph-manuals-spec.md), [contributor rules](./ms-graph-manuals/AGENTS.md).
+
+### [`ms-workIQ-manuals/`](./ms-workIQ-manuals/)
+
+A generator that emits the `workiq` utcp HTTP manual (`create_conversation` and synchronous grounded `chat`) for
+Microsoft Work IQ REST (`workiq.svc.cloud.microsoft/rest`) or the Graph-hosted Microsoft 365 Copilot Chat REST API
+(`--copilot-chat`), with per-turn enterprise/web grounding and SharePoint/OneDrive file-context controls.
+
+Docs: [README](./ms-workIQ-manuals/README.md), [operating guide](./ms-workIQ-manuals/docs/operating.md),
+[specification](./ms-workIQ-manuals/docs/ms-workiq-manuals-spec.md),
+[contributor rules](./ms-workIQ-manuals/AGENTS.md).
+
 ## Contributing
 
 See [`AGENTS.md`](./AGENTS.md) for the repository layout rules; each project's own `AGENTS.md` has its specific rules.
@@ -105,4 +136,6 @@ This project is licensed under the [MIT License](./LICENSE). `utcp-rs/crates/utc
 [rs-utcp](https://github.com/universal-tool-calling-protocol/rs-utcp) 0.3.2 (`MIT OR Apache-2.0`); see
 [`utcp-rs/NOTICE`](./utcp-rs/NOTICE). `azdo-manuals` reads Microsoft's MIT-licensed API specs at run time; see
 [`azdo-manuals/NOTICE`](./azdo-manuals/NOTICE). `github-manuals` reads GitHub's MIT-licensed API description at run
-time; see [`github-manuals/NOTICE`](./github-manuals/NOTICE).
+time; see [`github-manuals/NOTICE`](./github-manuals/NOTICE). `ms-graph-manuals` reads Microsoft's MIT-licensed Graph
+OpenAPI description at run time; see [`ms-graph-manuals/NOTICE`](./ms-graph-manuals/NOTICE) and
+[`ms-workIQ-manuals/NOTICE`](./ms-workIQ-manuals/NOTICE).

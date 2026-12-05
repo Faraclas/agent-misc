@@ -1,0 +1,44 @@
+# Natural agent queries across all 10 Microsoft Graph manuals (`msgraph_*`).
+
+download word document from sharepoint -> msgraph_files.download_item | msgraph_files.download_shared_item
+convert powerpoint or word file to pdf -> msgraph_files.export_item_pdf
+upload new file without overwriting -> msgraph_files.upload_new_item
+replace file content with etag conflict check -> msgraph_files.replace_item_content
+resolve sharepoint sharing link url -> msgraph_files.get_shared_item
+list files in onedrive folder -> msgraph_files.list_children | msgraph_files.list_my_root_children
+
+search across microsoft 365 files and mail kql -> msgraph_search.search_query
+
+resolve sharepoint site by hostname and path -> msgraph_sites.get_site_by_path
+list items in sharepoint list -> msgraph_sites.list_list_items
+create row in microsoft list -> msgraph_sites.create_list_item
+
+read excel worksheet cell range formulas -> msgraph_excel.get_range | msgraph_excel.get_used_range
+write values to excel cell range -> msgraph_excel.update_range
+append rows to excel table -> msgraph_excel.add_table_rows
+
+list onenote notebooks -> msgraph_onenote.list_my_notebooks | msgraph_onenote.list_site_notebooks
+read onenote page html content -> msgraph_onenote.get_my_page_content | msgraph_onenote.get_site_page_content
+create new onenote page html -> msgraph_onenote.create_my_page | msgraph_onenote.create_site_page
+
+send outlook email message -> msgraph_mail.send_mail
+reply to outlook email -> msgraph_mail.reply_message | msgraph_mail.create_reply_draft
+download email attachment -> msgraph_mail.download_message_attachment
+
+upcoming calendar meetings in date range -> msgraph_calendar.list_calendar_view | msgraph_calendar.list_calendar_view_by_id
+check free busy schedule availability -> msgraph_calendar.get_schedule | msgraph_calendar.find_meeting_times
+
+list joined microsoft teams -> msgraph_teams.list_joined_teams
+post message to teams channel -> msgraph_teams.send_channel_message
+teams channel files folder sharepoint -> msgraph_teams.get_channel_files_folder
+list messages in teams chat -> msgraph_teams.list_chat_messages
+create new teams group chat -> msgraph_teams.create_chat
+teams meeting speaker transcript vtt -> msgraph_meetings.get_meeting_transcript_content | msgraph_meetings.list_meeting_transcripts
+download teams meeting recording mp4 -> msgraph_meetings.download_meeting_recording | msgraph_meetings.list_meeting_recordings
+teams user live presence availability status -> msgraph_presence.get_user_presence | msgraph_presence.get_my_presence
+
+list planner tasks assigned to me -> msgraph_tasks.list_my_planner_tasks
+create task in microsoft todo list -> msgraph_tasks.create_todo_task
+
+get signed in user profile -> msgraph_users.get_me
+look up colleague user by email -> msgraph_users.get_user | msgraph_users.list_users
