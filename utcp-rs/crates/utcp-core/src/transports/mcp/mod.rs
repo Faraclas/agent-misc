@@ -1441,6 +1441,7 @@ fn parse_tool(tool: &Value, prov: &McpProvider) -> Option<Tool> {
             .get(keys[0])
             .or_else(|| obj.get(keys[1]))
             .cloned()
+            .map(crate::tools::inline_local_refs)
             .unwrap_or_else(|| serde_json::json!({"type": "object"}));
         serde_json::from_value(raw).unwrap_or(crate::tools::ToolInputOutputSchema {
             type_: "object".to_string(),
@@ -2144,6 +2145,41 @@ mod tests {
             env_vars: None,
             protocol: None,
         }
+    }
+
+    /// A Pydantic-style `inputSchema` (Google's `create_filter`): the nested objects live in `$defs` and the
+    /// properties point there with a `$ref` beside their own description. The saved tool has them inlined.
+    #[test]
+    fn parse_tool_inlines_defs_of_an_mcp_input_schema() {
+        let tool = serde_json::json!({
+            "name": "create_filter",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "criteria": {"$ref": "#/$defs/FilterCriteria", "description": "Required. The criteria."}
+                },
+                "required": ["criteria"],
+                "$defs": {
+                    "FilterCriteria": {
+                        "type": "object",
+                        "description": "Message matching criteria.",
+                        "properties": {"subject": {"type": "string"}}
+                    }
+                }
+            }
+        });
+        let parsed = parse_tool(&tool, &stdio_provider("g", "true")).unwrap();
+        let criteria = &parsed.inputs.properties.as_ref().unwrap()["criteria"];
+        assert_eq!(
+            criteria,
+            &serde_json::json!({
+                "type": "object",
+                "description": "Required. The criteria.",
+                "properties": {"subject": {"type": "string"}}
+            })
+        );
+        let saved = serde_json::to_value(&parsed).unwrap();
+        assert!(!saved.to_string().contains("$ref"), "{saved}");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

@@ -185,7 +185,11 @@ upstream's core engine and outbound transports active out of the box:
       `destructiveHint`, `idempotentHint`, `openWorldHint`) are saved as the tool's `annotations`, the whole object as
       the server sent it so later hints survive too; a value that is not a JSON object is dropped. They stay through
       `refresh` and through registering a copy of the saved manual, and `readOnlyHint: true` makes the tool count as
-      only reading in `utcp search` (issue 025).
+      only reading in `utcp search` (issue 025). Local `$ref`s (`#/$defs/...`, `#/definitions/...`, any `#/` pointer)
+      are inlined and `$defs` dropped, as for OpenAPI input schemas: servers built with Pydantic and the like keep
+      every nested object there. A `$ref`'s own keywords (`description`, `readOnly`, ...) win over the target's, a
+      schema met again inside its own expansion becomes the same "Recursive: ..." note, and other references stay as
+      they are. Native manuals are inlined the same way when registered (issue 027).
     - A stdio server is stopped with its whole process tree, because launchers such as `npx` and `uvx` start the real
       server as their own child: on Unix it runs in its own process group, which gets `SIGTERM`, then `SIGKILL` for
       whatever is still running 2 s later (the `utcp` binary waits for this before exiting); on Windows it runs in a

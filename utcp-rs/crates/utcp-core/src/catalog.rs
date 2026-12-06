@@ -1154,10 +1154,12 @@ fn normalize_utcp_manual_json(
         let inputs = t_obj
             .get("inputs")
             .cloned()
+            .map(crate::tools::inline_local_refs)
             .unwrap_or_else(|| json!({"type": "object"}));
         let outputs = t_obj
             .get("outputs")
             .cloned()
+            .map(crate::tools::inline_local_refs)
             .unwrap_or_else(|| json!({"type": "object"}));
         let tags = t_obj
             .get("tags")
@@ -4554,6 +4556,43 @@ mod field_projection_tests {
         );
         let saved = serde_json::to_value(&converted).unwrap();
         assert!(saved["tools"][2].get("annotations").is_none(), "{saved}");
+    }
+
+    /// A native manual whose inputs use `$defs` (issue 027) is saved with them inlined, so `utcp schema --path`
+    /// and the schema outline reach the nested fields.
+    #[test]
+    fn converts_manual_inlining_local_refs() {
+        let manual = json!({
+            "manual_version": "1.0.0",
+            "utcp_version": "1.0.0",
+            "info": { "title": "defs", "version": "1.0.0" },
+            "tools": [{
+                "name": "t",
+                "description": "d",
+                "inputs": {
+                    "type": "object",
+                    "properties": { "filter": { "$ref": "#/$defs/Filter" } },
+                    "$defs": { "Filter": { "type": "object", "properties": { "from": { "type": "string" } } } }
+                },
+                "outputs": { "type": "object" },
+                "provider": { "name": "defs", "provider_type": "mcp", "url": "http://127.0.0.1:1/mcp" },
+            }],
+        });
+        let converted = convert_bytes_to_cached_manual(
+            &serde_json::to_vec(&manual).unwrap(),
+            "defs",
+            "file:///defs.utcp.json",
+            None,
+            &BTreeMap::new(),
+        )
+        .unwrap();
+        assert_eq!(
+            converted.tools[0].inputs,
+            json!({
+                "type": "object",
+                "properties": { "filter": { "type": "object", "properties": { "from": { "type": "string" } } } }
+            })
+        );
     }
 }
 

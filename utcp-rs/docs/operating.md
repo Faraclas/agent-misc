@@ -640,6 +640,10 @@ longest now prints 5.7 KB.
 - `--path body.process` prints that part alone. A path goes through lists, `oneOf`, `anyOf` and `allOf`; `*` is a
   map's values; a key that itself has dots (`System.State`) is one name. A wrong path lists the fields there.
 - `--full` prints the whole schema.
+- Nested objects that a schema keeps in `$defs` and points to with `$ref` (MCP servers built with Pydantic, such as
+  Google Workspace's `create_filter`) are inlined when the manual is imported, refreshed or registered, so they show
+  and `--path` reaches them. Before 0.4.0 the `$defs` were dropped and such fields showed only their description:
+  run `utcp refresh <manual>` (MCP imports) or register the manual again (issue 027).
 - Only the inputs are shortened. `outputs` describe the answer and print whole. An OpenAPI import, azdo-manuals and
   github-manuals write the same outline: each field's type (and format); for the answer's list, its items' fields
   too; nothing deeper, so they stay a few KB. When they describe the fields of the answer's list, a second note

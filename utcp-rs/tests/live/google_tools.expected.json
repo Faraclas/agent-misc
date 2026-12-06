@@ -1,5 +1,5 @@
 {
-  "_about": "Google Workspace MCP tools utcp's 0.4.0 gate expects on /mcp/v1 (checked 2026-12-05). tests/live/google_tools.py compares this with what Google lists now. A tool left out on purpose goes into `skipped` with the reason; a tool in neither list fails the check.",
+  "_about": "Google Workspace MCP tools utcp's 0.4.0 gate expects on /mcp/v1 (checked 2026-12-06). tests/live/google_tools.py compares this with what Google lists now. A tool left out on purpose goes into `skipped` with the reason; a tool in neither list fails the check.",
   "servers": {
     "google_calendar": {
       "url": "https://calendarmcp.googleapis.com/mcp/v1",
@@ -31,7 +31,6 @@
         "download_file_content",
         "get_file_metadata",
         "get_file_permissions",
-        "get_shared_drive_metadata",
         "list_file_revisions",
         "list_recent_files",
         "list_shared_drives",
@@ -84,8 +83,7 @@
       "url": "https://people.googleapis.com/mcp/v1",
       "tools": [
         "get_user_profile",
-        "search_contacts",
-        "search_directory_people"
+        "search_contacts"
       ]
     },
     "google_sheets": {
@@ -126,5 +124,12 @@
       ]
     }
   },
-  "skipped": {}
+  "skipped": {
+    "google_people": {
+      "search_directory_people": "Workspace only: searches the organization's directory, which a personal Google account does not have (not tested; may work with a Workspace or school account)."
+    },
+    "google_drive": {
+      "get_shared_drive_metadata": "Workspace only: personal Google accounts have no shared drives (not tested; may work with a Workspace or school account)."
+    }
+  }
 }

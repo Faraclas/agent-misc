@@ -954,7 +954,7 @@ fn needs_default_type(schema: &Map<String, Value>) -> bool {
 }
 
 /// Stands in for a `$ref` met again inside its own expansion.
-fn recursive_ref_placeholder(reference: &str) -> Value {
+pub(crate) fn recursive_ref_placeholder(reference: &str) -> Value {
     let name = reference.rsplit('/').next().unwrap_or(reference);
     json!({ "description": format!("Recursive: the same schema as `{name}` above, not expanded again.") })
 }
