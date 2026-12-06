@@ -1,0 +1,832 @@
+{
+  "_about": "The Google Workspace MCP tools google-manuals was reviewed against: each tool's readOnlyHint and the OAuth scopes Google lists for it (any one is enough; from /.well-known/oauth-protected-resource/<tool>). `google-manuals check` compares Google's servers with this file; `check --write` rewrites it (maintainers).",
+  "checked": "2026-12-06",
+  "servers": {
+    "gmail": {
+      "url": "https://gmailmcp.googleapis.com/mcp/v1",
+      "tools": {
+        "apply_sensitive_message_label": {
+          "read_only": false,
+          "scopes": [
+            "gmail.messages",
+            "gmail.modify",
+            "https://mail.google.com/"
+          ]
+        },
+        "apply_sensitive_thread_label": {
+          "read_only": false,
+          "scopes": [
+            "gmail.messages",
+            "gmail.modify",
+            "https://mail.google.com/"
+          ]
+        },
+        "create_draft": {
+          "read_only": false,
+          "scopes": [
+            "gmail.compose",
+            "gmail.drafts",
+            "gmail.drafts.create",
+            "gmail.modify",
+            "https://mail.google.com/"
+          ]
+        },
+        "create_filter": {
+          "read_only": false,
+          "scopes": [
+            "gmail.settings.basic",
+            "gmail.settings.filters"
+          ]
+        },
+        "create_label": {
+          "read_only": false,
+          "scopes": [
+            "gmail.labels",
+            "gmail.labels.create",
+            "gmail.modify",
+            "https://mail.google.com/"
+          ]
+        },
+        "forward": {
+          "read_only": false,
+          "scopes": [
+            "gmail.modify",
+            "https://mail.google.com/"
+          ]
+        },
+        "get_draft": {
+          "read_only": true,
+          "scopes": [
+            "gmail.compose",
+            "gmail.drafts",
+            "gmail.drafts.readonly",
+            "gmail.modify",
+            "gmail.readonly",
+            "https://mail.google.com/"
+          ]
+        },
+        "get_message": {
+          "read_only": true,
+          "scopes": [
+            "gmail.messages",
+            "gmail.messages.readonly",
+            "gmail.modify",
+            "gmail.readonly",
+            "https://mail.google.com/"
+          ]
+        },
+        "get_thread": {
+          "read_only": true,
+          "scopes": [
+            "gmail.messages",
+            "gmail.messages.readonly",
+            "gmail.modify",
+            "gmail.readonly",
+            "https://mail.google.com/"
+          ]
+        },
+        "label_message": {
+          "read_only": false,
+          "scopes": [
+            "gmail.messages",
+            "gmail.messages.modify",
+            "gmail.modify",
+            "https://mail.google.com/"
+          ]
+        },
+        "label_thread": {
+          "read_only": false,
+          "scopes": [
+            "gmail.messages",
+            "gmail.messages.modify",
+            "gmail.modify",
+            "https://mail.google.com/"
+          ]
+        },
+        "list_drafts": {
+          "read_only": true,
+          "scopes": [
+            "gmail.compose",
+            "gmail.drafts",
+            "gmail.drafts.readonly",
+            "gmail.modify",
+            "gmail.readonly",
+            "https://mail.google.com/"
+          ]
+        },
+        "list_filters": {
+          "read_only": true,
+          "scopes": [
+            "gmail.modify",
+            "gmail.readonly",
+            "gmail.settings.basic",
+            "gmail.settings.filters",
+            "gmail.settings.filters.readonly",
+            "https://mail.google.com/"
+          ]
+        },
+        "list_labels": {
+          "read_only": true,
+          "scopes": [
+            "gmail.labels",
+            "gmail.labels.readonly",
+            "gmail.metadata",
+            "gmail.modify",
+            "gmail.readonly",
+            "https://mail.google.com/"
+          ]
+        },
+        "mark_message_spam": {
+          "read_only": false,
+          "scopes": [
+            "gmail.messages",
+            "gmail.modify",
+            "https://mail.google.com/"
+          ]
+        },
+        "mark_thread_spam": {
+          "read_only": false,
+          "scopes": [
+            "gmail.messages",
+            "gmail.modify",
+            "https://mail.google.com/"
+          ]
+        },
+        "reply": {
+          "read_only": false,
+          "scopes": [
+            "gmail.compose",
+            "gmail.modify",
+            "gmail.send",
+            "https://mail.google.com/"
+          ]
+        },
+        "search_threads": {
+          "read_only": true,
+          "scopes": [
+            "gmail.messages",
+            "gmail.messages.readonly",
+            "gmail.modify",
+            "gmail.readonly",
+            "https://mail.google.com/"
+          ]
+        },
+        "send_message": {
+          "read_only": false,
+          "scopes": [
+            "gmail.compose",
+            "gmail.modify",
+            "gmail.send",
+            "gmail.send.self",
+            "https://mail.google.com/"
+          ]
+        },
+        "trash_message": {
+          "read_only": false,
+          "scopes": [
+            "gmail.messages",
+            "gmail.messages.delete",
+            "gmail.modify",
+            "https://mail.google.com/"
+          ]
+        },
+        "trash_thread": {
+          "read_only": false,
+          "scopes": [
+            "gmail.messages",
+            "gmail.messages.delete",
+            "gmail.modify",
+            "https://mail.google.com/"
+          ]
+        },
+        "unlabel_message": {
+          "read_only": false,
+          "scopes": [
+            "gmail.messages",
+            "gmail.messages.modify",
+            "gmail.modify",
+            "https://mail.google.com/"
+          ]
+        },
+        "unlabel_thread": {
+          "read_only": false,
+          "scopes": [
+            "gmail.messages",
+            "gmail.messages.modify",
+            "gmail.modify",
+            "https://mail.google.com/"
+          ]
+        },
+        "unmark_message_spam": {
+          "read_only": false,
+          "scopes": [
+            "gmail.messages",
+            "gmail.modify",
+            "https://mail.google.com/"
+          ]
+        },
+        "unmark_thread_spam": {
+          "read_only": false,
+          "scopes": [
+            "gmail.messages",
+            "gmail.modify",
+            "https://mail.google.com/"
+          ]
+        },
+        "untrash_message": {
+          "read_only": false,
+          "scopes": [
+            "gmail.messages",
+            "gmail.messages.delete",
+            "gmail.modify",
+            "https://mail.google.com/"
+          ]
+        },
+        "untrash_thread": {
+          "read_only": false,
+          "scopes": [
+            "gmail.messages",
+            "gmail.messages.delete",
+            "gmail.modify",
+            "https://mail.google.com/"
+          ]
+        },
+        "update_draft": {
+          "read_only": false,
+          "scopes": [
+            "gmail.compose",
+            "gmail.drafts",
+            "gmail.modify",
+            "https://mail.google.com/"
+          ]
+        },
+        "update_label": {
+          "read_only": false,
+          "scopes": [
+            "gmail.labels",
+            "gmail.modify",
+            "https://mail.google.com/"
+          ]
+        },
+        "update_message_labels": {
+          "read_only": false,
+          "scopes": [
+            "gmail.messages",
+            "gmail.messages.modify",
+            "gmail.modify",
+            "https://mail.google.com/"
+          ]
+        }
+      }
+    },
+    "drive": {
+      "url": "https://drivemcp.googleapis.com/mcp/v1",
+      "tools": {
+        "add_comment_reply": {
+          "read_only": false,
+          "scopes": [
+            "drive",
+            "drive.appdata",
+            "drive.file"
+          ]
+        },
+        "copy_file": {
+          "read_only": false,
+          "scopes": [
+            "drive",
+            "drive.appdata",
+            "drive.file"
+          ]
+        },
+        "create_file": {
+          "read_only": false,
+          "scopes": [
+            "drive",
+            "drive.appdata",
+            "drive.file"
+          ]
+        },
+        "download_file_content": {
+          "read_only": true,
+          "scopes": [
+            "drive",
+            "drive.file",
+            "drive.readonly"
+          ]
+        },
+        "get_file_metadata": {
+          "read_only": true,
+          "scopes": [
+            "drive",
+            "drive.appdata",
+            "drive.file",
+            "drive.meet.readonly",
+            "drive.metadata",
+            "drive.metadata.readonly",
+            "drive.photos.readonly",
+            "drive.readonly"
+          ]
+        },
+        "get_file_permissions": {
+          "read_only": true,
+          "scopes": [
+            "drive",
+            "drive.appdata",
+            "drive.file",
+            "drive.meet.readonly",
+            "drive.metadata",
+            "drive.metadata.readonly",
+            "drive.photos.readonly",
+            "drive.readonly"
+          ]
+        },
+        "get_shared_drive_metadata": {
+          "read_only": true,
+          "scopes": [
+            "drive",
+            "drive.readonly"
+          ]
+        },
+        "list_file_revisions": {
+          "read_only": true,
+          "scopes": [
+            "drive",
+            "drive.appdata",
+            "drive.file",
+            "drive.meet.readonly",
+            "drive.metadata",
+            "drive.metadata.readonly",
+            "drive.photos.readonly",
+            "drive.readonly"
+          ]
+        },
+        "list_recent_files": {
+          "read_only": true,
+          "scopes": [
+            "drive",
+            "drive.appdata",
+            "drive.file",
+            "drive.meet.readonly",
+            "drive.metadata",
+            "drive.metadata.readonly",
+            "drive.photos.readonly",
+            "drive.readonly"
+          ]
+        },
+        "list_shared_drives": {
+          "read_only": true,
+          "scopes": [
+            "drive",
+            "drive.readonly"
+          ]
+        },
+        "read_file_content": {
+          "read_only": true,
+          "scopes": [
+            "drive",
+            "drive.file",
+            "drive.readonly"
+          ]
+        },
+        "request_access": {
+          "read_only": false,
+          "scopes": [
+            "drive",
+            "drive.file"
+          ]
+        },
+        "resolve_comment_thread": {
+          "read_only": false,
+          "scopes": [
+            "drive",
+            "drive.appdata",
+            "drive.file"
+          ]
+        },
+        "search_files": {
+          "read_only": true,
+          "scopes": [
+            "drive",
+            "drive.appdata",
+            "drive.file",
+            "drive.meet.readonly",
+            "drive.metadata",
+            "drive.metadata.readonly",
+            "drive.photos.readonly",
+            "drive.readonly"
+          ]
+        },
+        "share_file": {
+          "read_only": false,
+          "scopes": [
+            "drive",
+            "drive.appdata",
+            "drive.file"
+          ]
+        },
+        "trash_file": {
+          "read_only": false,
+          "scopes": [
+            "drive",
+            "drive.appdata",
+            "drive.file"
+          ]
+        },
+        "update_file": {
+          "read_only": false,
+          "scopes": [
+            "drive",
+            "drive.appdata",
+            "drive.file"
+          ]
+        },
+        "upload_file_revision": {
+          "read_only": false,
+          "scopes": [
+            "drive",
+            "drive.appdata",
+            "drive.file"
+          ]
+        }
+      }
+    },
+    "docs": {
+      "url": "https://docsmcp.googleapis.com/mcp/v1",
+      "tools": {
+        "read_doc": {
+          "read_only": true,
+          "scopes": [
+            "documents",
+            "documents.readonly",
+            "drive",
+            "drive.file",
+            "drive.readonly"
+          ]
+        },
+        "update_doc": {
+          "read_only": false,
+          "scopes": [
+            "documents",
+            "drive",
+            "drive.file"
+          ]
+        }
+      }
+    },
+    "sheets": {
+      "url": "https://sheetsmcp.googleapis.com/mcp/v1",
+      "tools": {
+        "append_values": {
+          "read_only": false,
+          "scopes": [
+            "drive",
+            "drive.file",
+            "spreadsheets"
+          ]
+        },
+        "batch_clear_values": {
+          "read_only": false,
+          "scopes": [
+            "drive",
+            "drive.file",
+            "spreadsheets"
+          ]
+        },
+        "copy_sheet_to_another_spreadsheet": {
+          "read_only": false,
+          "scopes": [
+            "drive",
+            "drive.file",
+            "spreadsheets"
+          ]
+        },
+        "get_spreadsheet": {
+          "read_only": true,
+          "scopes": [
+            "drive",
+            "drive.file",
+            "drive.readonly",
+            "spreadsheets",
+            "spreadsheets.readonly"
+          ]
+        },
+        "get_values": {
+          "read_only": true,
+          "scopes": [
+            "drive",
+            "drive.file",
+            "drive.readonly",
+            "spreadsheets",
+            "spreadsheets.readonly"
+          ]
+        },
+        "insert_dimension": {
+          "read_only": false,
+          "scopes": [
+            "drive",
+            "drive.file",
+            "spreadsheets"
+          ]
+        },
+        "update_formulas": {
+          "read_only": false,
+          "scopes": [
+            "drive",
+            "drive.file",
+            "spreadsheets"
+          ]
+        },
+        "update_spreadsheet": {
+          "read_only": false,
+          "scopes": [
+            "drive",
+            "drive.file",
+            "spreadsheets"
+          ]
+        },
+        "update_values": {
+          "read_only": false,
+          "scopes": [
+            "drive",
+            "drive.file",
+            "spreadsheets"
+          ]
+        }
+      }
+    },
+    "slides": {
+      "url": "https://slidesmcp.googleapis.com/mcp/v1",
+      "tools": {
+        "read_presentation": {
+          "read_only": true,
+          "scopes": [
+            "drive",
+            "drive.file",
+            "drive.readonly",
+            "presentations",
+            "presentations.readonly"
+          ]
+        },
+        "read_slide_page": {
+          "read_only": true,
+          "scopes": [
+            "drive",
+            "drive.file",
+            "drive.readonly",
+            "presentations",
+            "presentations.readonly"
+          ]
+        },
+        "read_slide_page_thumbnail": {
+          "read_only": true,
+          "scopes": [
+            "drive",
+            "drive.file",
+            "drive.readonly",
+            "presentations",
+            "presentations.readonly"
+          ]
+        },
+        "update_presentation": {
+          "read_only": false,
+          "scopes": [
+            "drive",
+            "drive.file",
+            "presentations"
+          ]
+        }
+      }
+    },
+    "calendar": {
+      "url": "https://calendarmcp.googleapis.com/mcp/v1",
+      "tools": {
+        "create_event": {
+          "read_only": false,
+          "scopes": [
+            "calendar",
+            "calendar.events"
+          ]
+        },
+        "delete_event": {
+          "read_only": false,
+          "scopes": [
+            "calendar",
+            "calendar.events"
+          ]
+        },
+        "get_event": {
+          "read_only": true,
+          "scopes": [
+            "calendar",
+            "calendar.events",
+            "calendar.events.readonly",
+            "calendar.readonly"
+          ]
+        },
+        "list_calendars": {
+          "read_only": true,
+          "scopes": [
+            "calendar",
+            "calendar.calendarlist",
+            "calendar.calendarlist.readonly",
+            "calendar.readonly"
+          ]
+        },
+        "list_events": {
+          "read_only": true,
+          "scopes": [
+            "calendar",
+            "calendar.events",
+            "calendar.events.readonly",
+            "calendar.readonly"
+          ]
+        },
+        "respond_to_event": {
+          "read_only": false,
+          "scopes": [
+            "calendar",
+            "calendar.events"
+          ]
+        },
+        "search_events": {
+          "read_only": true,
+          "scopes": [
+            "calendar",
+            "calendar.events",
+            "calendar.events.readonly",
+            "calendar.readonly"
+          ]
+        },
+        "suggest_time": {
+          "read_only": true,
+          "scopes": [
+            "calendar",
+            "calendar.events",
+            "calendar.events.freebusy",
+            "calendar.freebusy",
+            "calendar.readonly"
+          ]
+        },
+        "update_event": {
+          "read_only": false,
+          "scopes": [
+            "calendar",
+            "calendar.events"
+          ]
+        }
+      }
+    },
+    "chat": {
+      "url": "https://chatmcp.googleapis.com/mcp/v1",
+      "tools": {
+        "get_notification_settings": {
+          "read_only": true,
+          "scopes": [
+            "chat.users.spacesettings"
+          ]
+        },
+        "list_memberships": {
+          "read_only": true,
+          "scopes": [
+            "chat.memberships",
+            "chat.memberships.readonly"
+          ]
+        },
+        "list_messages": {
+          "read_only": true,
+          "scopes": [
+            "chat.messages",
+            "chat.messages.readonly"
+          ]
+        },
+        "mark_as_read": {
+          "read_only": false,
+          "scopes": [
+            "chat.users.readstate"
+          ]
+        },
+        "mark_as_unread": {
+          "read_only": false,
+          "scopes": [
+            "chat.users.readstate"
+          ]
+        },
+        "search_conversations": {
+          "read_only": true,
+          "scopes": [
+            "chat.memberships.readonly",
+            "chat.spaces",
+            "chat.spaces.readonly"
+          ]
+        },
+        "search_messages": {
+          "read_only": true,
+          "scopes": [
+            "chat.memberships.readonly",
+            "chat.messages.readonly",
+            "chat.spaces.readonly",
+            "chat.users.readstate.readonly"
+          ]
+        },
+        "send_message": {
+          "read_only": false,
+          "scopes": [
+            "chat.messages",
+            "chat.messages.create"
+          ]
+        },
+        "update_notification_settings": {
+          "read_only": false,
+          "scopes": [
+            "chat.users.spacesettings"
+          ]
+        }
+      }
+    },
+    "tasks": {
+      "url": "https://tasksmcp.googleapis.com/mcp/v1",
+      "tools": {
+        "complete_task": {
+          "read_only": false,
+          "scopes": [
+            "tasks"
+          ]
+        },
+        "create_task": {
+          "read_only": false,
+          "scopes": [
+            "tasks"
+          ]
+        },
+        "delete_task": {
+          "read_only": false,
+          "scopes": [
+            "tasks"
+          ]
+        },
+        "get_task": {
+          "read_only": true,
+          "scopes": [
+            "tasks",
+            "tasks.readonly"
+          ]
+        },
+        "list_task_lists": {
+          "read_only": true,
+          "scopes": [
+            "tasks",
+            "tasks.readonly"
+          ]
+        },
+        "list_tasks": {
+          "read_only": true,
+          "scopes": [
+            "tasks",
+            "tasks.readonly"
+          ]
+        },
+        "uncomplete_task": {
+          "read_only": false,
+          "scopes": [
+            "tasks"
+          ]
+        },
+        "undelete_task": {
+          "read_only": false,
+          "scopes": [
+            "tasks"
+          ]
+        },
+        "update_task": {
+          "read_only": false,
+          "scopes": [
+            "tasks"
+          ]
+        }
+      }
+    },
+    "people": {
+      "url": "https://people.googleapis.com/mcp/v1",
+      "tools": {
+        "get_user_profile": {
+          "read_only": true,
+          "scopes": [
+            "userinfo.profile"
+          ]
+        },
+        "search_contacts": {
+          "read_only": true,
+          "scopes": [
+            "contacts.readonly"
+          ]
+        },
+        "search_directory_people": {
+          "read_only": true,
+          "scopes": [
+            "directory.readonly"
+          ]
+        }
+      }
+    }
+  }
+}

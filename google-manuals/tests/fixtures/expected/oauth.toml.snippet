@@ -1,0 +1,34 @@
+# The sign-in profile for the google_* manuals, written by google-manuals 0.1.0. Copy it into utcp's
+# oauth.toml (utcp doctor shows the config folder), set client_id, then: utcp auth login GOOGLE_WORKSPACE_TOKEN
+# The client: a Desktop app OAuth client of your own Google Cloud project, with "Use this client for an
+# AI-powered agent" selected (google-manuals README, "The sign-in").
+[profiles.GOOGLE_WORKSPACE_TOKEN]
+issuer = "https://accounts.google.com"
+client_id = "<your client id>.apps.googleusercontent.com"
+# Google wants the client secret even from a desktop client. Store it as the secret GOOGLE_WORKSPACE_CLIENT_SECRET
+# (utcp's .env or secrets command), or write "ask" to type it at each sign-in.
+client_secret = "${GOOGLE_WORKSPACE_CLIENT_SECRET}"
+redirect_uri = "http://127.0.0.1"
+scopes = [
+  "https://www.googleapis.com/auth/gmail.readonly",
+  "https://www.googleapis.com/auth/gmail.compose",
+  "https://www.googleapis.com/auth/gmail.modify",
+  "https://www.googleapis.com/auth/gmail.settings.basic",
+  "https://www.googleapis.com/auth/drive.readonly",
+  "https://www.googleapis.com/auth/drive.file",
+  "https://www.googleapis.com/auth/documents",
+  "https://www.googleapis.com/auth/spreadsheets",
+  "https://www.googleapis.com/auth/presentations",
+  "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+  "https://www.googleapis.com/auth/calendar.events.freebusy",
+  "https://www.googleapis.com/auth/calendar.events",
+  "https://www.googleapis.com/auth/chat.spaces.readonly",
+  "https://www.googleapis.com/auth/chat.memberships.readonly",
+  "https://www.googleapis.com/auth/chat.messages.readonly",
+  "https://www.googleapis.com/auth/chat.messages.create",
+  "https://www.googleapis.com/auth/chat.users.readstate",
+  "https://www.googleapis.com/auth/chat.users.spacesettings",
+  "https://www.googleapis.com/auth/tasks",
+  "https://www.googleapis.com/auth/contacts.readonly",
+  "https://www.googleapis.com/auth/userinfo.profile",
+]

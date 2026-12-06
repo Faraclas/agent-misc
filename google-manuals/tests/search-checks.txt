@@ -1,0 +1,55 @@
+# Search cases for google-manuals: `<query> -> <manual>.<tool> | <manual>.<tool> [known miss: <reason>]`.
+# A tool of a manual that is not registered is ignored, and a case with none registered is skipped.
+
+# Gmail
+search my email -> google_gmail.search_threads
+find emails from someone -> google_gmail.search_threads
+read an email thread -> google_gmail.get_thread
+send an email -> google_gmail.send_message
+reply to an email -> google_gmail.reply
+forward an email -> google_gmail.forward
+draft an email -> google_gmail.create_draft
+my email drafts -> google_gmail.list_drafts
+gmail labels -> google_gmail.list_labels
+label an email -> google_gmail.label_message | google_gmail.label_thread
+create a gmail filter -> google_gmail.create_filter
+move email to trash -> google_gmail.trash_message | google_gmail.trash_thread
+
+# Drive
+search my drive -> google_drive.search_files
+recent drive files -> google_drive.list_recent_files
+read a file from google drive -> google_drive.read_file_content | google_drive.download_file_content
+upload a file to drive -> google_drive.create_file
+share a file -> google_drive.share_file
+who has access to a file -> google_drive.get_file_permissions
+reply to a comment -> google_drive.add_comment_reply
+
+# Docs, Sheets, Slides
+read a google doc -> google_docs.read_doc
+edit a google doc -> google_docs.update_doc
+read spreadsheet values -> google_sheets.get_values
+write cells in a spreadsheet -> google_sheets.update_values
+append rows to a sheet -> google_sheets.append_values
+read a presentation -> google_slides.read_presentation
+
+# Calendar
+my calendar events -> google_calendar.list_events | google_calendar.search_events
+create a calendar event -> google_calendar.create_event
+schedule a meeting -> google_calendar.create_event | google_calendar.suggest_time
+find a free time slot -> google_calendar.suggest_time
+accept a meeting invitation -> google_calendar.respond_to_event
+my calendars -> google_calendar.list_calendars
+
+# Chat
+google chat messages -> google_chat.list_messages | google_chat.search_messages
+send a chat message -> google_chat.send_message
+find a chat space -> google_chat.search_conversations
+
+# Tasks
+my tasks -> google_tasks.list_tasks | google_tasks.list_task_lists
+add a task -> google_tasks.create_task
+complete a task -> google_tasks.complete_task
+
+# People
+my google profile -> google_people.get_user_profile
+find a contact -> google_people.search_contacts

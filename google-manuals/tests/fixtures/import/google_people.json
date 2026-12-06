@@ -1,0 +1,165 @@
+{
+  "manual_version": "1.0.0",
+  "utcp_version": "1.0.0",
+  "info": {
+    "title": "google_people (MCP Bridge Manual)",
+    "version": "1.0.0",
+    "description": "Fixture: utcp import-mcp output, trimmed and with hand-written texts."
+  },
+  "_meta": {
+    "manual_name": "google_people",
+    "source_url": "mcp+https://people.googleapis.com/mcp/v1",
+    "sha256": "fixture",
+    "fetched_at": "2026-12-06T00:00:00Z",
+    "tool_count": 3,
+    "protocols": [
+      "mcp"
+    ],
+    "required_env_vars": []
+  },
+  "tools": [
+    {
+      "name": "search_directory_people",
+      "description": "Fixture description of search_directory_people.\n",
+      "inputs": {
+        "description": "Fixture text for search_directory_people.inputs.",
+        "properties": {
+          "pageSize": {
+            "description": "Fixture text for search_directory_people.inputs.properties.pageSize.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "pageToken": {
+            "description": "Fixture text for search_directory_people.inputs.properties.pageToken.",
+            "type": "string"
+          }
+        },
+        "type": "object",
+        "required": []
+      },
+      "outputs": {
+        "type": "object"
+      },
+      "tags": [
+        "mcp"
+      ],
+      "provider": {
+        "allowed_communication_protocols": [
+          "mcp"
+        ],
+        "name": "google_people",
+        "protocol": "legacy",
+        "provider_type": "mcp",
+        "url": "https://people.googleapis.com/mcp/v1"
+      },
+      "tool_call_template": {
+        "allowed_communication_protocols": [
+          "mcp"
+        ],
+        "call_template_type": "mcp",
+        "name": "google_people",
+        "protocol": "legacy",
+        "provider_type": "mcp",
+        "url": "https://people.googleapis.com/mcp/v1"
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "search_contacts",
+      "description": "Fixture description of search_contacts.\n",
+      "inputs": {
+        "description": "Fixture text for search_contacts.inputs.",
+        "properties": {
+          "maxResults": {
+            "description": "Fixture text for search_contacts.inputs.properties.maxResults.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "query": {
+            "description": "Fixture text for search_contacts.inputs.properties.query.",
+            "type": "string"
+          }
+        },
+        "type": "object",
+        "required": []
+      },
+      "outputs": {
+        "type": "object"
+      },
+      "tags": [
+        "mcp"
+      ],
+      "provider": {
+        "allowed_communication_protocols": [
+          "mcp"
+        ],
+        "name": "google_people",
+        "protocol": "legacy",
+        "provider_type": "mcp",
+        "url": "https://people.googleapis.com/mcp/v1"
+      },
+      "tool_call_template": {
+        "allowed_communication_protocols": [
+          "mcp"
+        ],
+        "call_template_type": "mcp",
+        "name": "google_people",
+        "protocol": "legacy",
+        "provider_type": "mcp",
+        "url": "https://people.googleapis.com/mcp/v1"
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "get_user_profile",
+      "description": "Fixture description of get_user_profile.\n",
+      "inputs": {
+        "description": "Fixture text for get_user_profile.inputs.",
+        "properties": {},
+        "type": "object",
+        "required": []
+      },
+      "outputs": {
+        "type": "object"
+      },
+      "tags": [
+        "mcp"
+      ],
+      "provider": {
+        "allowed_communication_protocols": [
+          "mcp"
+        ],
+        "name": "google_people",
+        "protocol": "legacy",
+        "provider_type": "mcp",
+        "url": "https://people.googleapis.com/mcp/v1"
+      },
+      "tool_call_template": {
+        "allowed_communication_protocols": [
+          "mcp"
+        ],
+        "call_template_type": "mcp",
+        "name": "google_people",
+        "protocol": "legacy",
+        "provider_type": "mcp",
+        "url": "https://people.googleapis.com/mcp/v1"
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      }
+    }
+  ]
+}

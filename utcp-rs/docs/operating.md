@@ -885,7 +885,6 @@ The source is at <https://github.com/Faraclas/agent-misc> in the `utcp-rs/` fold
 ```sh
 cargo test --workspace            # offline tests; needs Node.js for the mock MCP servers
 python3 tests/load/hammer.py      # on-demand load test: many agents calling one daemon at once
-python3 tests/live/google_tools.py  # on-demand: do Google's MCP servers list the tools we expect?
 ```
 
 Before changing code, read `utcp-rs/AGENTS.md`: a change to a command, flag, path or behavior must update the

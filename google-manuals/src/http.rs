@@ -1,0 +1,61 @@
+//! A minimal blocking HTTP layer, as in github-manuals and azdo-manuals. `check` takes a `Transport`, so tests can
+//! answer requests without a network.
+
+use std::time::Duration;
+
+pub struct Request {
+    pub method: &'static str,
+    pub url: String,
+    pub headers: Vec<(String, String)>,
+    /// Sent with POST (empty when `None`); ignored for GET.
+    pub body: Option<Vec<u8>>,
+}
+
+pub struct Response {
+    pub status: u16,
+    pub body: Vec<u8>,
+}
+
+/// Sends one request. `Err` means no HTTP response arrived (DNS, TLS, timeout); any status is `Ok`.
+pub type Transport = Box<dyn FnMut(&Request) -> Result<Response, String>>;
+
+/// A tool list is tens of kilobytes; this only guards against a runaway body.
+const BODY_LIMIT: u64 = 64 * 1024 * 1024;
+
+pub fn ureq_transport() -> Transport {
+    // Trust the operating system's certificate store, like utcp does, so a company root CA that IT installed
+    // (TLS inspection) is accepted. ureq's default is a built-in Mozilla list that ignores it.
+    let tls = ureq::tls::TlsConfig::builder()
+        .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+        .build();
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .tls_config(tls)
+        .timeout_global(Some(Duration::from_secs(60)))
+        .http_status_as_error(false)
+        .build()
+        .into();
+    Box::new(move |req: &Request| {
+        let sent = if req.method == "POST" {
+            let mut b = agent.post(&req.url);
+            for (k, v) in &req.headers {
+                b = b.header(k, v);
+            }
+            b.send(req.body.as_deref().unwrap_or(&[]))
+        } else {
+            let mut b = agent.get(&req.url);
+            for (k, v) in &req.headers {
+                b = b.header(k, v);
+            }
+            b.call()
+        };
+        let mut resp = sent.map_err(|e| e.to_string())?;
+        let status = resp.status().as_u16();
+        let body = resp
+            .body_mut()
+            .with_config()
+            .limit(BODY_LIMIT)
+            .read_to_vec()
+            .map_err(|e| e.to_string())?;
+        Ok(Response { status, body })
+    })
+}

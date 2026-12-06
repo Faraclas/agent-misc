@@ -252,9 +252,9 @@ Python 3.8+ and Node.js.
 
 `utcp refresh --check <name>...` compares registered manuals with their sources without changing anything: tools
 added, removed or changed since a manual was saved (exit status 2 when any differ). For Google's Workspace MCP
-servers, [`tests/live/google_tools.py`](./tests/live/google_tools.py) also checks Google's tool lists against the
-tools we expect ([`google_tools.expected.json`](./tests/live/google_tools.expected.json)), so a tool Google adds
-is noticed before a release. It needs no sign-in.
+servers, [`google-manuals check`](../google-manuals/README.md#maintainers) also compares Google's tool lists and
+their OAuth scopes with the tools google-manuals was reviewed against, so a tool Google adds is noticed before a
+release. It needs no sign-in.
 
 ## Architecture & Full Specification
 

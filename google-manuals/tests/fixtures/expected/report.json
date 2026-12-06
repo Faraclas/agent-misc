@@ -1,0 +1,98 @@
+{
+  "generator": "google-manuals 0.1.0",
+  "reviewed": "2026-12-06",
+  "read_only": false,
+  "workspace": false,
+  "scopes": [
+    "https://www.googleapis.com/auth/gmail.readonly",
+    "https://www.googleapis.com/auth/gmail.compose",
+    "https://www.googleapis.com/auth/gmail.modify",
+    "https://www.googleapis.com/auth/gmail.settings.basic",
+    "https://www.googleapis.com/auth/drive.readonly",
+    "https://www.googleapis.com/auth/drive.file",
+    "https://www.googleapis.com/auth/documents",
+    "https://www.googleapis.com/auth/spreadsheets",
+    "https://www.googleapis.com/auth/presentations",
+    "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+    "https://www.googleapis.com/auth/calendar.events.freebusy",
+    "https://www.googleapis.com/auth/calendar.events",
+    "https://www.googleapis.com/auth/chat.spaces.readonly",
+    "https://www.googleapis.com/auth/chat.memberships.readonly",
+    "https://www.googleapis.com/auth/chat.messages.readonly",
+    "https://www.googleapis.com/auth/chat.messages.create",
+    "https://www.googleapis.com/auth/chat.users.readstate",
+    "https://www.googleapis.com/auth/chat.users.spacesettings",
+    "https://www.googleapis.com/auth/tasks",
+    "https://www.googleapis.com/auth/contacts.readonly",
+    "https://www.googleapis.com/auth/userinfo.profile"
+  ],
+  "manuals": {
+    "google_gmail": {
+      "url": "https://gmailmcp.googleapis.com/mcp/v1",
+      "protocol": "2026-07-28",
+      "hint": "Gmail: mail, threads, drafts, labels, filters",
+      "tools": 3,
+      "untested": [],
+      "left_out_read_only": [],
+      "new_since_review": [],
+      "gone_since_review": [
+        "apply_sensitive_message_label",
+        "apply_sensitive_thread_label",
+        "create_draft",
+        "forward",
+        "get_draft",
+        "get_message",
+        "get_thread",
+        "label_message",
+        "label_thread",
+        "list_drafts",
+        "list_filters",
+        "list_labels",
+        "mark_message_spam",
+        "mark_thread_spam",
+        "reply",
+        "send_message",
+        "trash_message",
+        "trash_thread",
+        "unlabel_message",
+        "unlabel_thread",
+        "unmark_message_spam",
+        "unmark_thread_spam",
+        "untrash_message",
+        "untrash_thread",
+        "update_draft",
+        "update_label",
+        "update_message_labels"
+      ]
+    },
+    "google_tasks": {
+      "url": "https://tasksmcp.googleapis.com/mcp/v1",
+      "protocol": "2026-07-28",
+      "hint": "Google Tasks: task lists and tasks",
+      "tools": 3,
+      "untested": [],
+      "left_out_read_only": [],
+      "new_since_review": [],
+      "gone_since_review": [
+        "complete_task",
+        "get_task",
+        "list_tasks",
+        "uncomplete_task",
+        "undelete_task",
+        "update_task"
+      ]
+    },
+    "google_people": {
+      "url": "https://people.googleapis.com/mcp/v1",
+      "protocol": "legacy",
+      "hint": "Google contacts and your profile",
+      "tools": 3,
+      "untested": [
+        "search_directory_people"
+      ],
+      "left_out_read_only": [],
+      "new_since_review": [],
+      "gone_since_review": []
+    }
+  }
+}

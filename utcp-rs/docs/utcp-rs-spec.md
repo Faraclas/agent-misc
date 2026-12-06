@@ -85,8 +85,6 @@ agent-misc/
     │       ├── install.ps1            # Per-user Windows install (PATH, skills, logon task), in the zip
     │       └── README.txt             # In the zip: how to run install.cmd
     ├── tests/load/hammer.py           # On-demand load test: many agents, one daemon (not in `cargo test` or CI)
-    ├── tests/live/google_tools.py     # On-demand tool audit of Google's Workspace MCP servers (network; 0.4.0 gate)
-    ├── tests/live/google_tools.expected.json  # The tools it expects, and the ones skipped on purpose (with why)
     └── crates/
         ├── utcp-core/                 # Shared library: vendored & feature-gated rs-utcp core,
         │   │                          # catalog, manual loader, bincode index, skills, IPC server/client (`ipc.rs`)

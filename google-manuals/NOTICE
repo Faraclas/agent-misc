@@ -1,0 +1,8 @@
+google-manuals is licensed under the MIT License (see the LICENSE file at the root of this repository).
+
+It reads, at run time, the tool lists of Google Workspace's MCP servers (through utcp). Manuals generated from them
+copy Google's tool names, descriptions and input schemas. Those are not included in this repository, apart from tool
+names, read-only flags and OAuth scope names in google-tools.json.
+
+Google, Google Workspace, Gmail, Google Drive, Google Docs, Google Sheets, Google Slides, Google Calendar, Google Chat
+and Google Tasks are trademarks of Google LLC. This project is not affiliated with or endorsed by Google.

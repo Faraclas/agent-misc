@@ -1,0 +1,203 @@
+{
+  "manual_version": "1.0.0",
+  "utcp_version": "1.0.0",
+  "info": {
+    "title": "google_tasks (MCP Bridge Manual)",
+    "version": "1.0.0",
+    "description": "Fixture: utcp import-mcp output, trimmed and with hand-written texts."
+  },
+  "_meta": {
+    "manual_name": "google_tasks",
+    "source_url": "mcp+https://tasksmcp.googleapis.com/mcp/v1",
+    "sha256": "fixture",
+    "fetched_at": "2026-12-06T00:00:00Z",
+    "tool_count": 3,
+    "protocols": [
+      "mcp"
+    ],
+    "required_env_vars": []
+  },
+  "tools": [
+    {
+      "name": "list_task_lists",
+      "description": "Fixture description of list_task_lists.\n",
+      "inputs": {
+        "description": "Fixture text for list_task_lists.inputs.",
+        "properties": {
+          "pageSize": {
+            "description": "Fixture text for list_task_lists.inputs.properties.pageSize.",
+            "format": "int32",
+            "type": "integer"
+          }
+        },
+        "type": "object",
+        "required": []
+      },
+      "outputs": {
+        "type": "object"
+      },
+      "tags": [
+        "mcp"
+      ],
+      "provider": {
+        "allowed_communication_protocols": [
+          "mcp"
+        ],
+        "name": "google_tasks",
+        "protocol": "2026-07-28",
+        "provider_type": "mcp",
+        "url": "https://tasksmcp.googleapis.com/mcp/v1"
+      },
+      "tool_call_template": {
+        "allowed_communication_protocols": [
+          "mcp"
+        ],
+        "call_template_type": "mcp",
+        "name": "google_tasks",
+        "protocol": "2026-07-28",
+        "provider_type": "mcp",
+        "url": "https://tasksmcp.googleapis.com/mcp/v1"
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "Fixture title."
+      }
+    },
+    {
+      "name": "create_task",
+      "description": "Fixture description of create_task.\n",
+      "inputs": {
+        "description": "Fixture text for create_task.inputs.",
+        "properties": {
+          "attachments": {
+            "description": "Fixture text for create_task.inputs.properties.attachments.",
+            "items": {
+              "description": "Fixture text for create_task.inputs.properties.attachments.items.",
+              "properties": {
+                "attachmentId": {
+                  "description": "Fixture text for create_task.inputs.properties.attachments.items.properties.attachmentId.",
+                  "readOnly": true,
+                  "type": "string"
+                },
+                "driveAttachment": {
+                  "description": "Fixture text for create_task.inputs.properties.attachments.items.properties.driveAttachment.",
+                  "properties": {
+                    "fileUrl": {
+                      "description": "Fixture text for create_task.inputs.properties.attachments.items.properties.driveAttachment.properties.fileUrl.",
+                      "type": "string"
+                    },
+                    "mimeType": {
+                      "description": "Fixture text for create_task.inputs.properties.attachments.items.properties.driveAttachment.properties.mimeType.",
+                      "readOnly": true,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "fileUrl"
+                  ],
+                  "type": "object"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "deadlineDate": {
+            "description": "Fixture text for create_task.inputs.properties.deadlineDate.",
+            "type": "string"
+          }
+        },
+        "type": "object",
+        "required": []
+      },
+      "outputs": {
+        "type": "object"
+      },
+      "tags": [
+        "mcp"
+      ],
+      "provider": {
+        "allowed_communication_protocols": [
+          "mcp"
+        ],
+        "name": "google_tasks",
+        "protocol": "2026-07-28",
+        "provider_type": "mcp",
+        "url": "https://tasksmcp.googleapis.com/mcp/v1"
+      },
+      "tool_call_template": {
+        "allowed_communication_protocols": [
+          "mcp"
+        ],
+        "call_template_type": "mcp",
+        "name": "google_tasks",
+        "protocol": "2026-07-28",
+        "provider_type": "mcp",
+        "url": "https://tasksmcp.googleapis.com/mcp/v1"
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "Fixture title."
+      }
+    },
+    {
+      "name": "delete_task",
+      "description": "Fixture description of delete_task.\n",
+      "inputs": {
+        "description": "Fixture text for delete_task.inputs.",
+        "properties": {
+          "deleteSeries": {
+            "description": "Fixture text for delete_task.inputs.properties.deleteSeries.",
+            "type": "boolean"
+          },
+          "taskId": {
+            "description": "Fixture text for delete_task.inputs.properties.taskId.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "taskId"
+        ],
+        "type": "object"
+      },
+      "outputs": {
+        "type": "object"
+      },
+      "tags": [
+        "mcp"
+      ],
+      "provider": {
+        "allowed_communication_protocols": [
+          "mcp"
+        ],
+        "name": "google_tasks",
+        "protocol": "2026-07-28",
+        "provider_type": "mcp",
+        "url": "https://tasksmcp.googleapis.com/mcp/v1"
+      },
+      "tool_call_template": {
+        "allowed_communication_protocols": [
+          "mcp"
+        ],
+        "call_template_type": "mcp",
+        "name": "google_tasks",
+        "protocol": "2026-07-28",
+        "provider_type": "mcp",
+        "url": "https://tasksmcp.googleapis.com/mcp/v1"
+      },
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "Fixture title."
+      }
+    }
+  ]
+}
