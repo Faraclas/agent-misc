@@ -763,6 +763,7 @@ example `npx -y @modelcontextprotocol/server-everything`) to see why.
    | `MCP server 'x' was stopped on request` | Someone ran `stop-server` or `restart-server` during the call. | Call again. |
    | `the MCP server of 'x' now speaks ...; Save it with: utcp refresh x` (with a call's answer) | The server changed protocol since the manual was saved; the call worked anyway. | `utcp refresh x`. |
    | `the MCP server refused the request headers (Header mismatch ...)` | The tool's definition changed (an argument it expects in a header). | `utcp refresh <manual>`, then call again. |
+   | `the tool reported an error: ...` | An MCP server ran the tool, and the tool failed or refused (its own message follows). | Read the message: fix the arguments, or tell the user when it is a policy or permission refusal. |
    | `Not approved: the user declined ...` (or `the approval rule`, `the calling agent`) | The MCP server asked before running the tool, and the answer was no (`approvals.toml`, section 3). Nothing was done. | Agents: don't retry or work around it; tell the user. |
    | `Not approved: not answered in time` / `the dialog was closed` | Nobody answered the approval question. Nothing was done. | Repeat when the user can answer; `--approval-wait <seconds\|forever>` waits longer. |
    | Exit status 3, `{"approval_required": ...}` on stdout | The tool's approval rule is `agent`: the calling agent answers. | Show the user the `question` if unsure, then repeat the same call with `--approve <one of the choices>`. |

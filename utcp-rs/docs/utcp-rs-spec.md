@@ -170,6 +170,10 @@ upstream's core engine and outbound transports active out of the box:
         manual, as the spec requires, and `import-mcp` / `refresh` print `Left out  : tool '<name>' left out: ...`.
       - `-32021` (`MissingRequiredClientCapability`) and `-32020` (`HeaderMismatch`) become errors saying what
         happened; a stdio server that times out a modern request gets `notifications/cancelled`.
+      - **Tool errors** (0.4.0, both eras): a `tools/call` result with `isError: true` fails the call with `the tool
+        reported an error[ (<_meta google.com/error reason>)]: <the result's text>`: exit status 1 for `utcp call`, a
+        failed item in `utcp batch`, `ok: false` in the activity record. Before 0.4.0 it printed as an answer with
+        exit status 0.
       - Answering `input_required` results is section 4.7 (approvals); legacy `elicitation/create` on SSE streams
         is not supported.
     - One stdio server process per manual is shared by all callers. A single reader task routes each answer to the

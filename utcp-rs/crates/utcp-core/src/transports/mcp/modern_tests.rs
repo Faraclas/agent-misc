@@ -512,3 +512,22 @@ async fn http_server_that_changed_era_is_still_reached_and_the_caller_told() {
         ["initialize", "server/discover", "tools/call"]
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn tool_error_results_are_errors_in_both_eras() {
+    let dir = tempfile::tempdir().unwrap();
+    for (flags, protocol) in [(&[][..], None), (&["--modern"][..], Some("2026-07-28"))] {
+        let log = dir.path().join(format!("log{}", flags.len()));
+        let prov = stdio("fails", flags, &log, protocol);
+        let transport = McpTransport::new();
+        let err = call(&transport, &prov, "fails", json!({}))
+            .await
+            .unwrap_err();
+        assert_eq!(
+            format!("{err:#}"),
+            "the tool reported an error: it broke",
+            "{flags:?}"
+        );
+        transport.deregister_tool_provider(&prov).await.unwrap();
+    }
+}

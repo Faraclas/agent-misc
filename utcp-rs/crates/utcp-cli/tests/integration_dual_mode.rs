@@ -1800,7 +1800,7 @@ fn refresh_asks_the_mcp_server_again() {
             "grows over time",
         ],
     );
-    assert!(out.contains("Tools     : 4"), "{out}");
+    assert!(out.contains("Tools     : 5"), "{out}");
     let read_only = json!({ "readOnlyHint": true });
     let expected = |names: &[&str]| -> Vec<(String, Value)> {
         names
@@ -1817,7 +1817,7 @@ fn refresh_asks_the_mcp_server_again() {
     };
     assert_eq!(
         annotations(),
-        expected(&["echo", "stats", "silent", "crash"])
+        expected(&["echo", "stats", "silent", "crash", "fails"])
     );
     // Every tool matches `tool` equally ("<name> tool"); the read-only one comes first, not `echo`.
     let hits = run_ok(&env, &["search", "tool", "--json"]);
@@ -1841,7 +1841,7 @@ fn refresh_asks_the_mcp_server_again() {
     );
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(
-        text.contains("growing: 1 added, 0 removed, 0 changed, 4 unchanged")
+        text.contains("growing: 1 added, 0 removed, 0 changed, 5 unchanged")
             && text.contains("  + fresh_tool"),
         "{text}"
     );
@@ -1861,13 +1861,13 @@ fn refresh_asks_the_mcp_server_again() {
     assert_eq!(checks[0]["added"], json!(["fresh_tool"]));
 
     let out = run_ok(&env, &["refresh", "growing"]);
-    assert!(out.contains("Refreshed 'growing' (5 tools"), "{out}");
+    assert!(out.contains("Refreshed 'growing' (6 tools"), "{out}");
     assert!(
-        run_ok(&env, &["refresh", "--check", "growing"]).contains("growing: up to date (5 tools)")
+        run_ok(&env, &["refresh", "--check", "growing"]).contains("growing: up to date (6 tools)")
     );
     assert_eq!(
         annotations(),
-        expected(&["echo", "stats", "silent", "crash", "fresh_tool"])
+        expected(&["echo", "stats", "silent", "crash", "fails", "fresh_tool"])
     );
     let answer = run_ok(&env, &["call", "growing.fresh_tool", r#"{"tag":7}"#]);
     assert_eq!(serde_json::from_str::<Value>(&answer).unwrap()["tag"], 7);

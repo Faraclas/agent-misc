@@ -35,6 +35,7 @@
 //   stats  reports {pingsSent, pingsAnswered, pid}. Listed with `annotations: {readOnlyHint: true}`.
 //   silent never answers.
 //   crash  exits the process.
+//   fails  answers with a tool error result (`isError: true`, text "it broke").
 // Modern only:
 //   whoami     answers with the `clientInfo` and `clientCapabilities` the request carried.
 //   regional   its `region` parameter is marked `x-mcp-header: Region` (HTTP checks the header).
@@ -94,7 +95,7 @@ function listedTools(modern) {
     extraFile && fs.existsSync(extraFile)
       ? fs.readFileSync(extraFile, "utf8").split(",").map((s) => s.trim()).filter(Boolean)
       : [];
-  const tools = ["echo", "stats", "silent", "crash", ...extra].map(tool);
+  const tools = ["echo", "stats", "silent", "crash", "fails", ...extra].map(tool);
   if (modern) {
     tools.push(tool("whoami"));
     tools.push({
@@ -200,6 +201,8 @@ function modernToolResult(params, meta) {
       process.exit(3);
     case "stats":
       return { pingsSent, pingsAnswered, pid: process.pid };
+    case "fails":
+      return { ...text("it broke"), isError: true };
     case "whoami":
       return {
         ...text(meta["io.modelcontextprotocol/clientInfo"]?.name ?? "(none)"),
@@ -312,6 +315,7 @@ function serveStdio() {
       if (name === "silent") return;
       if (name === "crash") process.exit(3);
       if (name === "stats") return reply({ pingsSent, pingsAnswered, pid: process.pid });
+      if (name === "fails") return reply({ content: [{ type: "text", text: "it broke" }], isError: true });
 
       setTimeout(() => {
         process.stdout.write("working on " + args.tag + " (not JSON)\n\n");

@@ -1467,8 +1467,20 @@ fn parse_tool(tool: &Value, prov: &McpProvider) -> Option<Tool> {
     })
 }
 
-/// A `tools/call` result as the caller gets it: without the modern protocol plumbing.
+/// A `tools/call` result as the caller gets it: without the modern protocol plumbing. A result the
+/// server marks `isError: true` (the tool ran and failed, or refused) is an error with the server's
+/// text, so the call fails (exit status 1) instead of looking like an answer.
 fn finish_call(result: Value) -> Result<Value> {
+    if result.get("isError").and_then(Value::as_bool) == Some(true) {
+        let text = rpc_explanation(&serde_json::json!({ "result": result }))
+            .unwrap_or_else(|| "(no message)".to_string());
+        let reason = result
+            .pointer("/_meta/google.com~1error/reason")
+            .and_then(Value::as_str)
+            .map(|r| format!(" ({r})"))
+            .unwrap_or_default();
+        return Err(anyhow!("the tool reported an error{reason}: {text}"));
+    }
     Ok(modern::clean_result(result))
 }
 
@@ -2510,7 +2522,7 @@ mod tests {
             .await
             .unwrap();
         let names: Vec<_> = tools.iter().map(|t| t.name.as_str()).collect();
-        assert_eq!(names, ["echo", "stats", "silent", "crash"]);
+        assert_eq!(names, ["echo", "stats", "silent", "crash", "fails"]);
 
         let n = 50u64;
         let calls = (0..n).map(|tag| {
