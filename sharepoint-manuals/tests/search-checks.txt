@@ -1,0 +1,12 @@
+# Natural agent queries for the SharePoint Online REST manual (`sharepoint`).
+
+list modern sharepoint pages in sitepages -> sharepoint.list_site_pages
+get modern sharepoint page canvascontent1 webparts html -> sharepoint.get_site_page
+create new modern sharepoint page draft -> sharepoint.create_site_page
+save modern sharepoint page draft webpart layout -> sharepoint.save_site_page_draft
+publish modern sharepoint page draft -> sharepoint.publish_site_page
+list comments on modern sharepoint page -> sharepoint.list_page_comments
+post comment on modern sharepoint page -> sharepoint.post_page_comment
+sharepoint kql search query with refiners and managed properties -> sharepoint.search_site_and_tenant
+list sharepoint site permission groups -> sharepoint.list_site_groups
+restore deleted file or page from sharepoint recycle bin -> sharepoint.restore_recycle_bin_item

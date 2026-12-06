@@ -126,6 +126,37 @@ Docs: [README](./ms-workIQ-manuals/README.md), [operating guide](./ms-workIQ-man
 [specification](./ms-workIQ-manuals/docs/ms-workiq-manuals-spec.md),
 [contributor rules](./ms-workIQ-manuals/AGENTS.md).
 
+### [`azure-manuals/`](./azure-manuals/)
+
+A generator that emits two utcp HTTP manuals (`azure_core` and `azure_ai`, 30 tools total) for Azure Resource Manager
+and the Azure AI Foundry / Azure OpenAI control plane (`management.azure.com`): subscriptions, resource groups, model
+catalog and regional TPM capacity checks, model deployment provisioning, Azure Monitor metrics, Cost Management spend
+queries, and Key Vault / Storage / VM inspection without exposing static keys (`listKeys` excluded by design).
+
+Docs: [README](./azure-manuals/README.md), [operating guide](./azure-manuals/docs/operating.md),
+[specification](./azure-manuals/docs/azure-manuals-spec.md), [contributor rules](./azure-manuals/AGENTS.md).
+
+### [`powerbi-manuals/`](./powerbi-manuals/)
+
+A generator that emits the `powerbi` utcp HTTP manual (26 tools) for Power BI REST API v1.0 (`api.powerbi.com`):
+workspaces, semantic models/datasets, live DAX queries (`execute_dax_query`), refresh history and on-demand triggers,
+push tables, reports, dashboards, and asynchronous PDF/PPTX/PNG export (`--read-only` keeps DAX queries while omitting
+mutations).
+
+Docs: [README](./powerbi-manuals/README.md), [operating guide](./powerbi-manuals/docs/operating.md),
+[specification](./powerbi-manuals/docs/powerbi-manuals-spec.md), [contributor rules](./powerbi-manuals/AGENTS.md).
+
+### [`sharepoint-manuals/`](./sharepoint-manuals/)
+
+A generator that emits the `sharepoint` utcp HTTP manual (24 tools) for SharePoint Online's native `/_api/` REST
+endpoints covering capabilities Microsoft Graph v1.0 does not expose: modern `.aspx` site page authoring and full
+`CanvasContent1` webpart payloads, page comments, SharePoint Search REST KQL with refiners, site permission groups and
+role assignments, navigation links, and Recycle Bin inspection and item restore.
+
+Docs: [README](./sharepoint-manuals/README.md), [operating guide](./sharepoint-manuals/docs/operating.md),
+[specification](./sharepoint-manuals/docs/sharepoint-manuals-spec.md),
+[contributor rules](./sharepoint-manuals/AGENTS.md).
+
 ## Contributing
 
 See [`AGENTS.md`](./AGENTS.md) for the repository layout rules; each project's own `AGENTS.md` has its specific rules.
@@ -137,5 +168,7 @@ This project is licensed under the [MIT License](./LICENSE). `utcp-rs/crates/utc
 [`utcp-rs/NOTICE`](./utcp-rs/NOTICE). `azdo-manuals` reads Microsoft's MIT-licensed API specs at run time; see
 [`azdo-manuals/NOTICE`](./azdo-manuals/NOTICE). `github-manuals` reads GitHub's MIT-licensed API description at run
 time; see [`github-manuals/NOTICE`](./github-manuals/NOTICE). `ms-graph-manuals` reads Microsoft's MIT-licensed Graph
-OpenAPI description at run time; see [`ms-graph-manuals/NOTICE`](./ms-graph-manuals/NOTICE) and
-[`ms-workIQ-manuals/NOTICE`](./ms-workIQ-manuals/NOTICE).
+OpenAPI description at run time; see [`ms-graph-manuals/NOTICE`](./ms-graph-manuals/NOTICE),
+[`ms-workIQ-manuals/NOTICE`](./ms-workIQ-manuals/NOTICE), [`azure-manuals/NOTICE`](./azure-manuals/NOTICE),
+[`powerbi-manuals/NOTICE`](./powerbi-manuals/NOTICE), and
+[`sharepoint-manuals/NOTICE`](./sharepoint-manuals/NOTICE).

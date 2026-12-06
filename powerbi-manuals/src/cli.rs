@@ -1,0 +1,285 @@
+//! Command line: `powerbi-manuals generate [--out <dir>] [--stage] [--read-only]`, `search-test [--staged]`.
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use clap::{Args, CommandFactory, Parser, Subcommand};
+use serde_json::Value;
+
+use crate::generate::{self, HINT, MANUAL_NAME, POWERBI_TOKEN_VAR};
+use crate::search_test;
+use crate::utcp;
+
+const HELP_TEMPLATE: &str =
+    "{about-with-newline}\n{before-help}{usage-heading} {usage}\n\n{all-args}{after-help}";
+
+const GETTING_STARTED: &str = "\
+Getting started:
+  1. powerbi-manuals generate --stage
+     Writes powerbi.utcp.json (or pass --read-only to omit write tools) and stages it in utcp.
+  2. Configure POWERBI_TOKEN in ~/.config/utcp/oauth.toml and sign in:
+     utcp auth login POWERBI_TOKEN   (then check with: utcp doctor)
+  3. Review and test: utcp diff powerbi, powerbi-manuals search-test --staged
+  4. Activate:        utcp promote powerbi";
+
+/// Generate utcp HTTP manual (`powerbi`) for the Microsoft Power BI REST API and live DAX queries.
+#[derive(Parser)]
+#[command(
+    name = "powerbi-manuals",
+    version,
+    about,
+    help_template = HELP_TEMPLATE,
+    before_help = GETTING_STARTED,
+    disable_help_subcommand = true
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Write the `powerbi` manual, `scopes.md`, and `report.json`
+    Generate(GenerateArgs),
+    /// Check that agents find the `powerbi` tools with `utcp search` (read-only)
+    SearchTest(SearchTestArgs),
+    /// Print help for this binary or one subcommand
+    Help { command: Option<String> },
+}
+
+#[derive(Args)]
+struct GenerateArgs {
+    /// Output folder [default: ~/.local/share/powerbi-manuals]
+    #[arg(long)]
+    out: Option<PathBuf>,
+    /// Stage `powerbi` in utcp (`utcp stage`)
+    #[arg(long)]
+    stage: bool,
+    /// Emit read-only tools only (keeps GET tools and read-only DAX query POST tools)
+    #[arg(long)]
+    read_only: bool,
+    /// utcp binary for `--stage` [default: utcp on PATH]
+    #[arg(long)]
+    utcp: Option<PathBuf>,
+}
+
+#[derive(Args)]
+struct SearchTestArgs {
+    /// Include staged manuals in `utcp search` and `utcp list`
+    #[arg(long)]
+    staged: bool,
+    /// utcp binary to run [default: utcp on PATH]
+    #[arg(long)]
+    utcp: Option<PathBuf>,
+    /// Maximum 1-based rank counted as PASS [default: 5]
+    #[arg(long, default_value_t = 5)]
+    top: usize,
+    /// Custom cases file [default: built-in tests/search-checks.txt]
+    #[arg(long)]
+    cases: Option<PathBuf>,
+}
+
+fn env_dir(name: &str) -> Option<PathBuf> {
+    std::env::var_os(name)
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+}
+
+pub fn default_out_dir() -> PathBuf {
+    let home = env_dir(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+        .unwrap_or_else(|| PathBuf::from("."));
+    if cfg!(windows) {
+        return env_dir("LOCALAPPDATA")
+            .unwrap_or_else(|| home.join("AppData").join("Local"))
+            .join("powerbi-manuals")
+            .join("manuals");
+    }
+    env_dir("XDG_DATA_HOME")
+        .unwrap_or_else(|| home.join(".local").join("share"))
+        .join("powerbi-manuals")
+}
+
+fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
+    fs::write(&tmp, data)?;
+    fs::rename(&tmp, path)
+}
+
+fn write_json(path: &Path, value: &Value) -> io::Result<()> {
+    let mut text = serde_json::to_string_pretty(value).map_err(io::Error::other)?;
+    text.push('\n');
+    write_atomic(path, text.as_bytes())
+}
+
+fn utcp_bin(arg: Option<&Path>) -> PathBuf {
+    arg.map(Path::to_path_buf)
+        .or_else(|| std::env::var_os("UTCP_BIN").map(PathBuf::from))
+        .unwrap_or_else(|| PathBuf::from("utcp"))
+}
+
+fn run_generate(args: GenerateArgs) -> Result<(), String> {
+    let bin = utcp_bin(args.utcp.as_deref());
+    if args.stage {
+        utcp::check_version(&bin)?;
+    }
+
+    let out_dir = args.out.unwrap_or_else(default_out_dir);
+    let gen = generate::generate(args.read_only);
+
+    let manual_path = out_dir.join(format!("{MANUAL_NAME}.utcp.json"));
+    write_json(&manual_path, &gen.manual).map_err(|e| format!("{}: {e}", manual_path.display()))?;
+    write_json(&out_dir.join("report.json"), &gen.report)
+        .map_err(|e| format!("{}/report.json: {e}", out_dir.display()))?;
+    write_atomic(&out_dir.join("scopes.md"), gen.scopes_markdown.as_bytes())
+        .map_err(|e| format!("{}/scopes.md: {e}", out_dir.display()))?;
+
+    println!(
+        "Wrote {MANUAL_NAME} ({} tools{}) to {}",
+        gen.report["total_tools"],
+        if args.read_only { ", read-only" } else { "" },
+        out_dir.display()
+    );
+
+    if args.stage {
+        let p_str = manual_path.to_string_lossy();
+        utcp::output(&bin, &["stage", MANUAL_NAME, &p_str, "--hint", HINT])?;
+        println!("Staged '{MANUAL_NAME}' in utcp.");
+        let has_token = utcp::secret_is_set(&bin, POWERBI_TOKEN_VAR).unwrap_or(false);
+        println!("\nNext steps:");
+        if !has_token {
+            println!(
+                "  1. Configure {POWERBI_TOKEN_VAR} in ~/.config/utcp/oauth.toml and run: utcp auth login {POWERBI_TOKEN_VAR}"
+            );
+        }
+        println!("  2. Inspect staged tools: utcp diff {MANUAL_NAME}");
+        println!("  3. Check search ranking: powerbi-manuals search-test --staged");
+        println!("  4. Activate manual:      utcp promote {MANUAL_NAME}");
+    }
+
+    Ok(())
+}
+
+pub fn evaluate_search_cases<F>(
+    cases: &[search_test::Case],
+    top: usize,
+    staged: bool,
+    mut run_utcp: F,
+) -> Result<usize, String>
+where
+    F: FnMut(&[&str]) -> Result<Vec<u8>, String>,
+{
+    let mut list_cmd = vec!["list", "--json"];
+    if staged {
+        list_cmd.push("--staged");
+    }
+    let list_raw = run_utcp(&list_cmd)?;
+    let list_val: Value =
+        serde_json::from_slice(&list_raw).map_err(|e| format!("utcp list --json: {e}"))?;
+    let mut registered = BTreeSet::new();
+    for arr in [
+        list_val.as_array(),
+        list_val.get("manuals").and_then(Value::as_array),
+        list_val.get("staged").and_then(Value::as_array),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        for item in arr {
+            if let Some(name) = item
+                .get("name")
+                .and_then(Value::as_str)
+                .or_else(|| item.as_str())
+            {
+                registered.insert(name.to_string());
+            }
+        }
+    }
+
+    let limit = search_test::LIMIT.max(top).to_string();
+    let mut failures = 0usize;
+    for case in cases {
+        let mut s_cmd = vec!["search", &case.query, "--limit", &limit, "--json"];
+        if staged {
+            s_cmd.push("--staged");
+        }
+        let raw = run_utcp(&s_cmd)?;
+        let val: Value =
+            serde_json::from_slice(&raw).map_err(|e| format!("utcp search --json: {e}"))?;
+        let arr = val
+            .as_array()
+            .or_else(|| val.get("results").and_then(Value::as_array))
+            .or_else(|| val.get("tools").and_then(Value::as_array));
+        let mut names = Vec::new();
+        if let Some(items) = arr {
+            for item in items {
+                if let Some(n) = item.get("name").and_then(Value::as_str) {
+                    names.push(n.to_string());
+                }
+            }
+        }
+        match search_test::rank_of(case, &names, &registered) {
+            Some((r, tool)) if r <= top => {
+                println!("PASS  #{r:<2} {tool:<36} <- {}", case.query);
+            }
+            other => {
+                failures += 1;
+                let rank = other
+                    .map(|(r, _)| format!("#{r:<2}"))
+                    .unwrap_or_else(|| " - ".into());
+                println!("FAIL  {rank} {:<36} <- {}", case.tools[0], case.query);
+            }
+        }
+    }
+    Ok(failures)
+}
+
+fn run_search_test(args: SearchTestArgs) -> Result<i32, String> {
+    let bin = utcp_bin(args.utcp.as_deref());
+    utcp::check_version(&bin)?;
+    let text = match &args.cases {
+        Some(p) => fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))?,
+        None => search_test::CASES.to_string(),
+    };
+    let cases = search_test::parse_cases(&text)?;
+    let failures =
+        evaluate_search_cases(&cases, args.top, args.staged, |cmd| utcp::output(&bin, cmd))?;
+    Ok(if failures == 0 { 0 } else { 1 })
+}
+
+pub fn main() -> i32 {
+    let cli = Cli::parse();
+    let res = match cli.command {
+        Cmd::Generate(args) => run_generate(args).map(|()| 0),
+        Cmd::SearchTest(args) => run_search_test(args),
+        Cmd::Help { command } => {
+            let mut cmd = Cli::command();
+            match command {
+                None => {
+                    let _ = cmd.print_help();
+                    println!();
+                    Ok(0)
+                }
+                Some(sub) => match cmd.find_subcommand_mut(&sub) {
+                    Some(sc) => {
+                        let _ = sc.print_long_help();
+                        println!();
+                        Ok(0)
+                    }
+                    None => Err(format!("unknown subcommand '{sub}'")),
+                },
+            }
+        }
+    };
+    match res {
+        Ok(code) => code,
+        Err(msg) => {
+            eprintln!("error: {msg}");
+            1
+        }
+    }
+}
