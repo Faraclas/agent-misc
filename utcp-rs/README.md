@@ -170,6 +170,10 @@ utcp doctor
 # OAuth APIs: sign in once for a profile in ~/.config/utcp/oauth.toml; calls then refresh the token themselves
 utcp auth login MSGRAPH_TOKEN               # or --device-code without a browser on this machine
 utcp auth status
+# An API that takes a key too: use the stored key instead of the sign-in (`oauth` switches back), or hand the
+# value to another program without showing it
+utcp auth use AZURE_DEVOPS_EXT_PAT key
+utcp auth exec AZURE_DEVOPS_EXT_PAT -- azdo-manuals generate --stage
 
 # Add, check, or clear the few words agents see next to a manual's name in the skill
 utcp set-hint context7 'library and framework docs'

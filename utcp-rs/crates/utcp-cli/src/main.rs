@@ -663,6 +663,34 @@ enum AuthAction {
         /// Profile name in oauth.toml
         name: String,
     },
+    /// Choose where a profile's variable comes from: `oauth` (its sign-in, the default) or `key` (a key
+    /// or token from the secret sources, as if there were no profile). The sign-in is kept either way
+    Use {
+        /// Profile name in oauth.toml
+        name: String,
+        /// `oauth` or `key`
+        #[arg(value_enum)]
+        source: AuthUse,
+    },
+    /// Run a program with variables in its environment, each resolved as a call would (the
+    /// profile's access token, else the secret sources); the values are never printed. Example:
+    /// utcp auth exec AZURE_DEVOPS_EXT_PAT -- azdo-manuals generate --stage
+    Exec {
+        /// The variables to set (profile or secret names)
+        #[arg(required = true)]
+        names: Vec<String>,
+        /// The program and its arguments, after `--`
+        #[arg(last = true, required = true)]
+        command: Vec<String>,
+    },
+}
+
+#[derive(Clone, Copy, Debug, clap::ValueEnum)]
+enum AuthUse {
+    /// The profile's sign-in
+    Oauth,
+    /// A key or token from the secret sources
+    Key,
 }
 
 /// `run_cli` is one large `match`, and unoptimized builds give it a frame larger than the 1 MB main
@@ -2230,6 +2258,18 @@ fn run_cli() -> Result<()> {
                         if let Some(store) = &o.key_store {
                             println!("OAuth Token Key   : {store}");
                         }
+                        let keyed: Vec<&str> = o
+                            .profiles
+                            .iter()
+                            .filter(|p| p.uses_key)
+                            .map(|p| p.name.as_str())
+                            .collect();
+                        if !keyed.is_empty() {
+                            println!(
+                                "OAuth Using Key   : {} (utcp auth use <NAME> oauth to switch back)",
+                                keyed.join(", ")
+                            );
+                        }
                     }
                 },
             }
@@ -3065,6 +3105,13 @@ fn run_auth(paths: &UtcpPaths, action: AuthAction) -> Result<()> {
                     "not signed in".to_string()
                 };
                 println!("\n{}: {state}", p.name);
+                if p.uses == oauth::Use::Key {
+                    println!(
+                        "  use    : key (calls take {} from the secret sources, not this sign-in; \
+                         `utcp auth use {} oauth` switches back)",
+                        p.name, p.name
+                    );
+                }
                 if let Some(scope) = &p.sign_in.scope {
                     println!("  scopes : {scope}");
                 }
@@ -3089,6 +3136,57 @@ fn run_auth(paths: &UtcpPaths, action: AuthAction) -> Result<()> {
             }
             Ok(())
         }
+        AuthAction::Use { name, source } => {
+            let to = match source {
+                AuthUse::Oauth => oauth::Use::Oauth,
+                AuthUse::Key => oauth::Use::Key,
+            };
+            let before = oauth::set_use(paths, &name, to)?;
+            let now = match to {
+                oauth::Use::Oauth => format!("its sign-in (`utcp auth login {name}` if needed)"),
+                oauth::Use::Key => format!(
+                    "the secret sources (secrets command, environment, .env); the sign-in is kept, \
+                     and `utcp auth use {name} oauth` switches back"
+                ),
+            };
+            if before == to {
+                println!("{name} already uses {now}.");
+            } else {
+                println!("{name} now uses {now}.");
+            }
+            Ok(())
+        }
+        AuthAction::Exec { names, command } => {
+            let mut values = Vec::with_capacity(names.len());
+            for name in &names {
+                let (value, _) = block_on_interruptible(&rt, oauth::value_for(paths, name))??;
+                values.push((name.clone(), value));
+            }
+            drop(rt);
+            let (program, args) = command
+                .split_first()
+                .ok_or_else(|| anyhow!("name the program to run after `--`"))?;
+            let mut child = std::process::Command::new(program);
+            child.args(args).envs(values);
+            run_exec(child, program)
+        }
+    }
+}
+
+/// `utcp auth exec`: becomes the program (Unix), or runs it and exits with its status (Windows).
+fn run_exec(mut child: std::process::Command, program: &str) -> Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        let e = child.exec();
+        Err(anyhow!("can't run {program}: {e}"))
+    }
+    #[cfg(not(unix))]
+    {
+        let status = child
+            .status()
+            .map_err(|e| anyhow!("can't run {program}: {e}"))?;
+        std::process::exit(status.code().unwrap_or(1));
     }
 }
 

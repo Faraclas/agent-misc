@@ -364,6 +364,8 @@ utcp auth login MSGRAPH_TOKEN --device-code  # a code to enter on any device: SS
 utcp auth status [MSGRAPH_TOKEN]             # expiry, refresh token, granted scopes; never a token
 utcp auth refresh MSGRAPH_TOKEN              # renew now (calls renew on their own)
 utcp auth logout MSGRAPH_TOKEN               # delete the saved tokens
+utcp auth use AZURE_DEVOPS_EXT_PAT key       # use the stored PAT instead of the sign-in (`oauth` switches back)
+utcp auth exec AZURE_DEVOPS_EXT_PAT -- azdo-manuals generate --stage   # a program gets the value
 ```
 
 - **Calls never prompt.** Without a usable sign-in a call fails and names the `utcp auth login` command to run. The
@@ -372,7 +374,18 @@ utcp auth logout MSGRAPH_TOKEN               # delete the saved tokens
   when `-H` names it (`-H 'Authorization: Bearer ${MSGRAPH_TOKEN}'`), and `import-mcp` / `refresh` ask an MCP
   server for its tools with it. So a server or spec behind an OAuth sign-in is registered after `auth login`.
 - **A profile wins** over a value of the same name from the secrets command, your shell or `.env`; `utcp doctor`
-  shows the variable as `from OAuth sign-in` and names the value it replaces.
+  shows the variable as `from OAuth sign-in` and names the value it replaces. A profile that is not signed in does
+  not fall back to that value: the call fails, so a lapsed sign-in never silently switches accounts or billing.
+- **A key instead of the sign-in (`auth use NAME key`).** Some APIs take both: Azure DevOps takes a PAT or an Entra
+  token in `AZURE_DEVOPS_EXT_PAT`. `utcp auth use NAME key` makes calls (and `doctor`, the daemon, `auth exec`)
+  take `${NAME}` from the secret sources as if there were no profile; the sign-in is kept, and `utcp auth use NAME
+  oauth` switches back. The choice is saved in `oauth/use.toml` in the state folder, not in your `oauth.toml`;
+  `auth status` and `doctor` show it. The daemon follows it from the next call.
+- **Other programs (`auth exec`).** `utcp auth exec NAME... -- <program> [args]` runs a program with each `NAME` in
+  its environment, resolved as a call would: the sign-in's access token (refreshed first if it was about to expire)
+  unless `auth use` says `key`, else the secret sources. The value is never printed, and the exit status is the
+  program's. An access token lives about an hour (Entra: 60-90 minutes), so a run that takes longer should use a
+  key. The program can read the value like any environment variable, as can other processes of the same user.
 - **A changed profile needs a new sign-in.** When its issuer, endpoints, client or scopes change, utcp stops using
   the old token.
 - **`logout` deletes the tokens on this machine only.** The sign-in at the provider ends when its refresh token
@@ -406,6 +419,10 @@ key_file = "/run/secrets/utcp-oauth-key"   # created (mode 600) at the first sig
 - Keep it outside the state folder (a mounted secret, excluded from snapshots and backups), so a copy of the state
   folder alone can't decrypt the tokens.
 - If the key is lost (a reset keyring, another machine), the token files can't be read: sign in again.
+- **Windows over SSH:** an OpenSSH session signed in with a key (not a password) has no Credential Manager, so
+  `auth login` fails with "A specified logon session does not exist" (error 1312). Sign in from the Windows desktop
+  or an RDP session. Calls from the SSH session then go through the daemon, which runs in your desktop session
+  (utcp's logon task); `--direct` calls from that SSH session can't read the key either.
 
 Agents may run `utcp auth status`, but signing in is for the user: an agent should ask the user to run
 `utcp auth login <NAME>`.

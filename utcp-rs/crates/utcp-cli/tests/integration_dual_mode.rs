@@ -2247,6 +2247,53 @@ async fn an_oauth_sign_in_supplies_the_manuals_token_everywhere() {
     assert!(out.contains("Refreshed DYN_API_API_KEY"), "{out}");
     assert_eq!(call_auth(&env), "Bearer access-2");
 
+    // `auth exec` hands the same token to a program, and passes its exit status on.
+    assert_eq!(exec_value(&env, &[]), "access-2");
+    let status = env
+        .cmd()
+        .args(["auth", "exec", "DYN_API_API_KEY", "--"])
+        .args(exit_seven())
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(7));
+    // `auth use ... key`: calls and exec take the variable from the secret sources; the sign-in is kept.
+    let out = run_ok(&env, &["auth", "use", "DYN_API_API_KEY", "key"]);
+    assert!(
+        out.contains("DYN_API_API_KEY now uses the secret sources"),
+        "{out}"
+    );
+    let out = env
+        .cmd()
+        .env("DYN_API_API_KEY", "from-environment")
+        .args([
+            "--direct",
+            "call",
+            "dyn_api.get_user",
+            r#"{"user_id": "x"}"#,
+        ])
+        .output()
+        .unwrap();
+    let answer: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(answer["auth"], "Bearer from-environment");
+    assert_eq!(
+        exec_value(&env, &[("DYN_API_API_KEY", "from-environment")]),
+        "from-environment"
+    );
+    let text = run_ok(&env, &["--direct", "doctor"]);
+    assert!(
+        text.contains("OAuth Using Key   : DYN_API_API_KEY"),
+        "{text}"
+    );
+    let status: Value = serde_json::from_str(&run_ok(&env, &["auth", "status", "--json"])).unwrap();
+    assert_eq!(status["profiles"][0]["use"], "key");
+    assert_eq!(status["profiles"][0]["signed_in"], true);
+    let out = run_ok(&env, &["auth", "use", "DYN_API_API_KEY", "oauth"]);
+    assert!(
+        out.contains("DYN_API_API_KEY now uses its sign-in"),
+        "{out}"
+    );
+    assert_eq!(call_auth(&env), "Bearer access-2");
+
     // A spec behind the same sign-in: `register -H` sends the profile's token for the download.
     let private_url = spawn_bearer_only_spec().await;
     run_ok(
@@ -2279,6 +2326,36 @@ async fn an_oauth_sign_in_supplies_the_manuals_token_everywhere() {
     let err = run_err(&env, &["auth", "login", "NO_SUCH_PROFILE"]);
     assert!(err.contains("no profile NO_SUCH_PROFILE"), "{err}");
     run_ok(&env, &["daemon", "stop"]);
+}
+
+/// What `utcp auth exec DYN_API_API_KEY -- <print it>` hands the program, with `extra` in utcp's
+/// environment.
+fn exec_value(env: &IsolatedEnv, extra: &[(&str, &str)]) -> String {
+    #[cfg(unix)]
+    let print: &[&str] = &["sh", "-c", "printf %s \"$DYN_API_API_KEY\""];
+    #[cfg(windows)]
+    let print: &[&str] = &["cmd", "/C", "echo %DYN_API_API_KEY%"];
+    let out = env
+        .cmd()
+        .envs(extra.iter().copied())
+        .args(["auth", "exec", "DYN_API_API_KEY", "--"])
+        .args(print)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// A program that exits with status 7.
+fn exit_seven() -> &'static [&'static str] {
+    #[cfg(unix)]
+    return &["sh", "-c", "exit 7"];
+    #[cfg(windows)]
+    return &["cmd", "/C", "exit 7"];
 }
 
 /// An OpenAPI spec that answers only with a bearer token from [`spawn_mock_idp`] (`access-<n>`).

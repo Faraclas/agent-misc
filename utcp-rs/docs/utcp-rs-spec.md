@@ -561,7 +561,9 @@ redirect-URI documentation, RFC 8252 and RFC 9700.
     musl build keeps working), Credential Manager on Windows with `Local` persistence (no roaming). Tokens
     themselves can't go there: Credential Manager holds at most 2,560 bytes per secret, and one Entra access token
     is 3,424 bytes. Without a keyring the command fails and names `key-file`; there is no silent fallback (as
-    Microsoft Graph CLI's token cache refuses unencrypted storage, unlike `gh`'s plaintext fallback).
+    Microsoft Graph CLI's token cache refuses unencrypted storage, unlike `gh`'s plaintext fallback). Windows'
+    `ERROR_NO_SUCH_LOGON_SESSION` (1312, `0x80070520`: an OpenSSH session signed in with a key, an S4U logon
+    without Credential Manager) adds: sign in from the desktop or an RDP session.
   - `store = "key-file"`, `key_file = "<path>"`: the key in a file created with `0600` and `create_new`; on Unix a
     file that isn't a regular file owned by the user, or that group or others can read, is refused.
 - **Calls (`tokens_for_call`, from `execute_loaded_tool`, so direct mode, the daemon and both kinds of `batch`):**
@@ -577,8 +579,15 @@ redirect-URI documentation, RFC 8252 and RFC 9700.
     one is). The new record, with the rotated refresh token (or the old one when none came back), is written
     before the lock is released. Blocking work (keyring, files, locks) runs on `spawn_blocking`.
   - A call never prompts: no sign-in, a changed profile (binding), an expired token without a refresh token, or
-    `invalid_grant` each fail the call with `Run \`utcp auth login <NAME>\``. An unusable `oauth.toml` disables
-    OAuth (calls fall back to the other sources), and an unset placeholder's error then says why.
+    `invalid_grant` each fail the call with ``Run `utcp auth login <NAME>` ``, and name `utcp auth use <NAME> key`
+    as the other way out. An unusable `oauth.toml` disables OAuth (calls fall back to the other sources), and an
+    unset placeholder's error then says why.
+  - `utcp auth use <NAME> key` (saved in `<state>/oauth/use.toml`, read on every call) takes the profile out of
+    `tokens_for_call` and `profile_names`, so the variable is resolved, reported (`doctor`, the daemon's
+    credentials) and redacted (`--dry-run`) like any secret; `oauth` puts it back. The token file is untouched.
+  - `utcp auth exec` resolves each name with `value_for`: the profile's current token (as a call gets it) unless
+    it is switched to its key or there is no profile, else the secret sources (`load_env_map_for`, which asks the
+    secrets command for that name).
   - The same tokens fill `${VAR}` when utcp reads a source: the `-H` headers of a spec download (`register`,
     `import`, `refresh`) and the provider of an MCP server asked for its tools (`import-mcp`, `refresh`), through
     `with_oauth_tokens`. A profile that isn't signed in fails the read with the same message.
@@ -587,7 +596,7 @@ redirect-URI documentation, RFC 8252 and RFC 9700.
   `***REDACTED:VAR***`; neither reads the keyring. `utcp auth status` decrypts to show expiry, refresh token and
   scopes, never a token.
 - **Not yet:** OAuth for MCP servers over HTTP (protected-resource discovery, `resource`), `response_mode=
-  form_post`, a client secret for Google desktop clients, tenant pinning from the ID token, an `iss` check on the
+  form_post`, tenant pinning from the ID token, an `iss` check on the
   redirect (RFC 9207; Entra's `common` issuer differs from the tenant issuer it reports), and revocation on
   `logout` (Entra has no revocation endpoint for refresh tokens).
 
@@ -969,7 +978,9 @@ bypass the daemon and force standalone execution.
 | `utcp auth status [<NAME>] [--json]` | The profiles file, where the key is, the token folder, and per profile: signed in, expiry, refresh token, granted scopes and any problem with what to run (`--json`: `config_file`, `key_store`, `token_folder`, `profiles: [{name, signed_in, expires_at, expires_in_secs, refresh_token, scope, problem}]`). Reads the token files; refreshes nothing. | Cold (Sync) |
 | `utcp auth refresh <NAME>` | Refreshes the access token now under the profile's lock and prints the new expiry. | Cold (Async Direct) |
 | `utcp auth logout <NAME>` | Deletes the profile's token file under its lock (the daemon stops using it at the next call); the provider's sign-in is not revoked. | Cold (Sync) |
-| `utcp doctor [--json]` | Checks daemon status (with the daemon's version, `daemon_version` in `--json`, and a warning when it differs from the CLI's), config paths, index freshness, the number of staged manuals, credential status (`SET` vs. `MISSING`, with the source: `OAuth sign-in` (naming a value it replaces; a profile not signed in is `MISSING` with its `utcp auth login` command), `secrets command`, `caller shell`, `daemon environment`, or `environment` without a daemon; one line per secret listing every manual that uses it, staged ones marked), the secrets command (always shown: its last run, or `not set`), the `.env` file (always shown, with whether it exists), the OAuth profiles (`OAuth Profiles`: how many, how many signed in, and where the key is; `oauth` in `--json`; read without the key), an invalid `settings.toml`, the settings file and any setting in it with no effect (with a hint such as a commented section header), the upload and download limits, the downloads folder and where it comes from, logging state, and IDE skills (in a separate setup, which compares the skills with its own manuals, an `OUTDATED` line gets a note that `sync-ides` there would replace skills another setup wrote). With the daemon running, the credentials and secrets command are the daemon's (what calls use). | Cold (Sync) |
+| `utcp auth use <NAME> oauth\|key` | Where the profile's variable comes from: `oauth` (its sign-in, the default) or `key` (the secret sources, as if there were no profile; the sign-in is kept). Saved in `<state>/oauth/use.toml`, never in `oauth.toml`; calls, `doctor`, the daemon (from its next call), dry runs and `auth exec` follow it. `auth status` shows `use`, `doctor` an `OAuth Using Key` line. A profile in `oauth` mode that is not signed in fails the call (no fallback); its error names both `auth login` and `auth use ... key`. | Cold (Sync) |
+| `utcp auth exec <NAME>... -- <program> [args]` | Runs the program with each `NAME` in its environment, resolved as a call would (the sign-in's access token, refreshed if about to expire, unless `auth use` says `key`; else the secret sources). Values are never printed. Unix: utcp becomes the program (`exec`); Windows: runs it and exits with its status. | Cold (Async Direct) |
+| `utcp doctor [--json]` | Checks daemon status (with the daemon's version, `daemon_version` in `--json`, and a warning when it differs from the CLI's), config paths, index freshness, the number of staged manuals, credential status (`SET` vs. `MISSING`, with the source: `OAuth sign-in` (naming a value it replaces; a profile not signed in is `MISSING` with its `utcp auth login` command), `secrets command`, `caller shell`, `daemon environment`, or `environment` without a daemon; one line per secret listing every manual that uses it, staged ones marked), the secrets command (always shown: its last run, or `not set`), the `.env` file (always shown, with whether it exists), the OAuth profiles (`OAuth Profiles`: how many, how many signed in, and where the key is; `OAuth Using Key` names profiles switched to their key; `oauth` in `--json`, with `uses_key`; read without the key), an invalid `settings.toml`, the settings file and any setting in it with no effect (with a hint such as a commented section header), the upload and download limits, the downloads folder and where it comes from, logging state, and IDE skills (in a separate setup, which compares the skills with its own manuals, an `OUTDATED` line gets a note that `sync-ides` there would replace skills another setup wrote). With the daemon running, the credentials and secrets command are the daemon's (what calls use). | Cold (Sync) |
 | `utcp sync-ides [--global] [--workspace <dir>] [--status] [--print-skill]` | Installs or repairs the `utcp-tools` and `utcp-admin` skills (plus `utcp-admin/operating.md`) across Zed, VS Code, Copilot CLI, Antigravity CLI, and Hermes without requiring Windows Admin symlink privileges. `--print-skill` writes the rendered `utcp-tools` skill to stdout (release archives and ebuilds). | Cold (Sync) |
 | `utcp ui` | Launches the interactive `ratatui` companion Terminal UI (does not auto-enable logging). | Interactive |
 

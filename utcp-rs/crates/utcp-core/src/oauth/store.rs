@@ -210,11 +210,28 @@ fn keyring_error(e: keyring_core::Error) -> anyhow::Error {
     match e {
         keyring_core::Error::PlatformFailure(_) | keyring_core::Error::NoStorageAccess(_) => {
             anyhow!(
-                "the OS keyring is not available ({e}). On a machine without one (a container, a \
-                 server), set `store = \"key-file\"` and `key_file = \"<path>\"` in oauth.toml"
+                "the OS keyring is not available ({e}). {}On a machine without one (a container, a \
+                 server), set `store = \"key-file\"` and `key_file = \"<path>\"` in oauth.toml",
+                logon_session_hint(&e.to_string())
             )
         }
         other => anyhow!("OS keyring: {other}"),
+    }
+}
+
+/// Windows refuses Credential Manager with `ERROR_NO_SUCH_LOGON_SESSION` (1312, "A specified logon
+/// session does not exist") in a session without stored logon credentials, such as an OpenSSH session
+/// signed in with a key (an S4U logon). The desktop or an RDP session works.
+fn logon_session_hint(message: &str) -> &'static str {
+    let lower = message.to_ascii_lowercase();
+    if lower.contains("1312")
+        || lower.contains("0x80070520")
+        || lower.contains("logon session does not exist")
+    {
+        "This Windows session has no Credential Manager (an SSH session signed in with a key has \
+         none): run `utcp auth login` from the Windows desktop or an RDP session instead. "
+    } else {
+        ""
     }
 }
 
@@ -491,6 +508,26 @@ pub(crate) mod test_support {
 mod tests {
     use super::test_support::*;
     use super::*;
+
+    /// Windows' 1312 (an SSH session signed in with a key) gets the desktop/RDP hint; other keyring
+    /// failures don't.
+    #[test]
+    fn a_missing_logon_session_says_to_sign_in_from_the_desktop() {
+        for message in [
+            "Platform secure storage failure: A specified logon session does not exist. It may already \
+             have been terminated. (0x80070520)",
+            "Windows error 1312",
+        ] {
+            assert!(
+                logon_session_hint(message).contains("Windows desktop or an RDP session"),
+                "{message}"
+            );
+        }
+        assert_eq!(
+            logon_session_hint("org.freedesktop.DBus.Error.ServiceUnknown"),
+            ""
+        );
+    }
 
     #[test]
     fn sealed_records_open_only_with_their_key_and_name() {

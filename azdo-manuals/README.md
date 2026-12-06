@@ -160,6 +160,11 @@ another), and stages each one in utcp under its name and hint. Without `--stage`
 manual names do not contain the organization, so one utcp setup holds the manuals of one organization.
 `azdo-manuals <command> help` and `azdo-manuals help <command>` both print the help for one command.
 
+**Signing in instead of a PAT** (utcp 0.4.0 or later): utcp can sign you in with Microsoft Entra and send that token
+where the manuals send the PAT, with the PAT kept as a fallback (`utcp auth use AZURE_DEVOPS_EXT_PAT key`). Step 4
+then becomes `utcp auth exec AZURE_DEVOPS_EXT_PAT -- azdo-manuals generate --org <your-org> --stage`. Setup and
+limits: [operating guide](./docs/operating.md#signing-in-instead-of-a-pat-utcp-040-and-later).
+
 **After upgrading azdo-manuals**, run step 4 again (step 1 with the PAT), then steps 6 and 7,
 `azdo-manuals search-test --staged` (below), and step 8. `utcp diff 'azdo_*'` shows what the new version changes,
 and `utcp rollback <manual>` brings back the previous version if something is wrong. The

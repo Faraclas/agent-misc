@@ -326,6 +326,61 @@ async fn a_browser_sign_in_gives_calls_a_token_without_asking_again() {
     );
 }
 
+/// `utcp auth use NAME key`: calls, `profile_names` (doctor, the daemon, dry runs) and `auth exec`
+/// take the variable from the secret sources while the sign-in is kept; `oauth` switches back.
+#[tokio::test]
+async fn a_profile_switched_to_its_key_uses_the_secret_sources_and_keeps_its_sign_in() {
+    let s = setup(|_| {}).await;
+    // Not signed in: the error names both ways out.
+    let err = err_text(token_for(&s).await);
+    assert!(
+        err.contains("utcp auth login API_TOKEN") && err.contains("utcp auth use API_TOKEN key"),
+        "{err}"
+    );
+    login(&s.paths, "API_TOKEN", None, &browser, &quiet, &no_secret)
+        .await
+        .unwrap();
+    assert_eq!(token_for(&s).await.unwrap(), "access-2");
+    assert_eq!(
+        value_for(&s.paths, "API_TOKEN").await.unwrap(),
+        ("access-2".to_string(), ValueSource::SignIn)
+    );
+
+    assert_eq!(
+        set_use(&s.paths, "API_TOKEN", Use::Key).unwrap(),
+        Use::Oauth
+    );
+    assert_eq!(set_use(&s.paths, "API_TOKEN", Use::Key).unwrap(), Use::Key);
+    assert!(tokens_for_call(&s.paths, "api", &names(&["API_TOKEN"]))
+        .await
+        .unwrap()
+        .is_empty());
+    assert!(profile_names(&s.paths).is_empty());
+    assert_eq!(
+        status(&s.paths, None).await.unwrap().profiles[0].uses,
+        Use::Key
+    );
+    assert!(overview(&s.paths).unwrap().profiles[0].uses_key);
+    // No key stored yet: exec says so; then from utcp's .env.
+    let err = err_text(value_for(&s.paths, "API_TOKEN").await);
+    assert!(err.contains("API_TOKEN is not set"), "{err}");
+    std::fs::write(&s.paths.env_file, "API_TOKEN=pat-from-env-file\n").unwrap();
+    assert_eq!(
+        value_for(&s.paths, "API_TOKEN").await.unwrap(),
+        ("pat-from-env-file".to_string(), ValueSource::Secrets)
+    );
+    assert!(has_sign_in(&s.paths, "API_TOKEN"), "the sign-in is kept");
+
+    assert_eq!(
+        set_use(&s.paths, "API_TOKEN", Use::Oauth).unwrap(),
+        Use::Key
+    );
+    assert_eq!(token_for(&s).await.unwrap(), "access-2");
+    assert_eq!(profile_names(&s.paths), names(&["API_TOKEN"]));
+    let err = err_text(set_use(&s.paths, "NOPE", Use::Key));
+    assert!(err.contains("NOPE"), "{err}");
+}
+
 #[tokio::test]
 async fn an_expiring_token_is_refreshed_and_the_rotated_refresh_token_saved() {
     let s = setup(|_| {}).await;

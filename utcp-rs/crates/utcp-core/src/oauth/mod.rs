@@ -213,6 +213,8 @@ async fn refresh_locked(
 /// The access tokens one tool call needs: for each `${VAR}` placeholder whose name (or one of the
 /// names it is looked up as) is an OAuth profile, `(VAR, token)`. Empty without `oauth.toml`, or when
 /// it can't be used (the call then fails on the unset placeholder, and [`config_problem`] says why).
+/// A profile switched to its key (`utcp auth use NAME key`) is skipped, so the placeholder is filled
+/// from the secret sources as if there were no profile.
 pub async fn tokens_for_call(
     paths: &UtcpPaths,
     manual_name: &str,
@@ -221,17 +223,145 @@ pub async fn tokens_for_call(
     let Some(Ok(config)) = config::load(paths) else {
         return Ok(Vec::new());
     };
+    let keyed = key_mode_profiles(paths);
     let mut tokens = Vec::new();
     for var in placeholders {
         let profile = crate::catalog::secret_var_candidates(manual_name, var)
             .into_iter()
-            .find(|candidate| config.profiles.contains_key(candidate));
+            .find(|candidate| {
+                config.profiles.contains_key(candidate) && !keyed.contains(candidate)
+            });
         if let Some(profile) = profile {
-            let record = current_record(paths, &config, &profile, false).await?;
+            let record = current_record(paths, &config, &profile, false)
+                .await
+                .map_err(|e| with_key_hint(e, &profile))?;
             tokens.push((var.clone(), record.access_token));
         }
     }
     Ok(tokens)
+}
+
+/// `e` (a profile's sign-in can't be used) with how to use a stored key instead.
+fn with_key_hint(e: anyhow::Error, name: &str) -> anyhow::Error {
+    anyhow!(
+        "{e:#} Or, to use a stored key or token for {name} instead: `utcp auth use {name} key`."
+    )
+}
+
+/// Where a profile's variable comes from (`utcp auth use`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Use {
+    /// The sign-in's access token (the default).
+    Oauth,
+    /// The secret sources (secrets command, environment, `.env`), as if there were no profile.
+    Key,
+}
+
+impl std::fmt::Display for Use {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Use::Oauth => "oauth",
+            Use::Key => "key",
+        })
+    }
+}
+
+/// `<state>/oauth/use.toml`, written by `utcp auth use`: the profiles switched to their key. It lives
+/// with the tokens, not in `oauth.toml`, which is the user's own file and is never rewritten.
+fn use_file(paths: &UtcpPaths) -> PathBuf {
+    paths.oauth_dir().join("use.toml")
+}
+
+#[derive(Debug, Default, serde::Deserialize, Serialize)]
+struct UseFile {
+    #[serde(default)]
+    key: BTreeSet<String>,
+}
+
+/// The profiles switched to their key. An unreadable file counts as none (calls then use the
+/// sign-ins, and `auth use` rewrites it).
+pub fn key_mode_profiles(paths: &UtcpPaths) -> BTreeSet<String> {
+    std::fs::read_to_string(use_file(paths))
+        .ok()
+        .and_then(|text| toml::from_str::<UseFile>(&text).ok())
+        .map(|f| f.key)
+        .unwrap_or_default()
+}
+
+/// Where profile `name`'s variable comes from.
+pub fn use_of(paths: &UtcpPaths, name: &str) -> Use {
+    if key_mode_profiles(paths).contains(name) {
+        Use::Key
+    } else {
+        Use::Oauth
+    }
+}
+
+/// `utcp auth use NAME oauth|key`: switches where profile `name`'s variable comes from. The sign-in
+/// is kept either way. Returns the previous setting.
+pub fn set_use(paths: &UtcpPaths, name: &str, to: Use) -> Result<Use> {
+    let config = config::require(paths)?;
+    config.profile(name)?;
+    let mut keyed = key_mode_profiles(paths);
+    let before = if keyed.contains(name) {
+        Use::Key
+    } else {
+        Use::Oauth
+    };
+    match to {
+        Use::Key => keyed.insert(name.to_string()),
+        Use::Oauth => keyed.remove(name),
+    };
+    let dir = paths.oauth_dir();
+    std::fs::create_dir_all(&dir).with_context(|| format!("can't create {}", dir.display()))?;
+    let text = format!(
+        "# Written by `utcp auth use`: these profiles' variables come from the secret sources (secrets\n\
+         # command, environment, .env), not from their sign-in. `utcp auth use NAME oauth` undoes it.\n{}",
+        toml::to_string(&UseFile { key: keyed }).context("writing use.toml")?
+    );
+    let path = use_file(paths);
+    let tmp = path.with_extension("toml.tmp");
+    std::fs::write(&tmp, text).with_context(|| format!("can't write {}", tmp.display()))?;
+    std::fs::rename(&tmp, &path).with_context(|| format!("can't write {}", path.display()))?;
+    Ok(before)
+}
+
+/// Where `utcp auth exec` got a variable's value from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ValueSource {
+    /// The profile's sign-in (an access token, refreshed when it was about to expire).
+    SignIn,
+    /// The secret sources: the secrets command, the environment or utcp's `.env`.
+    Secrets,
+}
+
+/// The value a call would use for `${name}`, for `utcp auth exec`: the profile's access token
+/// (refreshed if needed) unless there is no profile or it is switched to its key; else the value from
+/// the secret sources. Never logged or printed.
+pub async fn value_for(paths: &UtcpPaths, name: &str) -> Result<(String, ValueSource)> {
+    if let Some(Ok(config)) = config::load(paths) {
+        if config.profiles.contains_key(name) && use_of(paths, name) == Use::Oauth {
+            let record = current_record(paths, &config, name, false)
+                .await
+                .map_err(|e| with_key_hint(e, name))?;
+            return Ok((record.access_token, ValueSource::SignIn));
+        }
+    }
+    let wanted: BTreeSet<String> = [name.to_string()].into_iter().collect();
+    let env = {
+        let paths = paths.clone();
+        blocking(move || Ok(crate::catalog::load_env_map_for(&paths, Some(&wanted)))).await?
+    };
+    env.get(name)
+        .filter(|v| !v.is_empty())
+        .map(|v| (v.clone(), ValueSource::Secrets))
+        .ok_or_else(|| {
+            anyhow!(
+                "{name} is not set: no OAuth profile of that name is in use, and the secret sources (the \
+                 secrets command, the environment, utcp's .env) have no value for it"
+            )
+        })
 }
 
 /// Why `oauth.toml` can't be used, if it can't.
@@ -239,10 +369,19 @@ pub fn config_problem(paths: &UtcpPaths) -> Option<String> {
     config::load(paths).and_then(Result::err)
 }
 
-/// The profile names of a usable `oauth.toml` (none without one).
+/// The profile names of a usable `oauth.toml` whose sign-in calls use (none without one): profiles
+/// switched to their key (`utcp auth use NAME key`) are left out, so their variable is reported and
+/// resolved like any other secret.
 pub fn profile_names(paths: &UtcpPaths) -> BTreeSet<String> {
     match config::load(paths) {
-        Some(Ok(config)) => config.profiles.into_keys().collect(),
+        Some(Ok(config)) => {
+            let keyed = key_mode_profiles(paths);
+            config
+                .profiles
+                .into_keys()
+                .filter(|name| !keyed.contains(name))
+                .collect()
+        }
         _ => BTreeSet::new(),
     }
 }
@@ -287,6 +426,9 @@ pub struct OAuthOverview {
 pub struct ProfileSignIn {
     pub name: String,
     pub signed_in: bool,
+    /// Switched to its key (`utcp auth use NAME key`): calls don't use the sign-in.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub uses_key: bool,
 }
 
 /// `None` without `oauth.toml`.
@@ -304,12 +446,14 @@ pub fn overview(paths: &UtcpPaths) -> Option<OAuthOverview> {
             overview.key_store = KeySource::for_config(&config, paths)
                 .ok()
                 .map(|s| s.describe());
+            let keyed = key_mode_profiles(paths);
             overview.profiles = config
                 .profiles
                 .keys()
                 .map(|name| ProfileSignIn {
                     name: name.clone(),
                     signed_in: has_sign_in(paths, name),
+                    uses_key: keyed.contains(name),
                 })
                 .collect();
         }
@@ -452,6 +596,9 @@ pub async fn logout(paths: &UtcpPaths, name: &str) -> Result<bool> {
 pub struct ProfileStatus {
     pub name: String,
     pub signed_in: bool,
+    /// What calls use for the profile's variable (`utcp auth use`).
+    #[serde(rename = "use")]
+    pub uses: Use,
     #[serde(flatten)]
     pub sign_in: SignIn,
     /// Why the sign-in can't be used (and what to do), if it can't.
@@ -483,12 +630,20 @@ pub async fn status(paths: &UtcpPaths, only: Option<&str>) -> Result<AuthStatus>
         .filter(|n| only.is_none_or(|o| o == n.as_str()))
         .cloned()
         .collect();
+    let keyed = key_mode_profiles(paths);
     let profiles = {
         let (config, source, dir) = (config.clone(), source.clone(), dir.clone());
         blocking(move || {
             Ok(names
                 .into_iter()
-                .map(|name| profile_status(&config, &source, &dir, name))
+                .map(|name| {
+                    let uses = if keyed.contains(&name) {
+                        Use::Key
+                    } else {
+                        Use::Oauth
+                    };
+                    profile_status(&config, &source, &dir, name, uses)
+                })
                 .collect())
         })
         .await?
@@ -506,10 +661,12 @@ fn profile_status(
     source: &KeySource,
     dir: &Path,
     name: String,
+    uses: Use,
 ) -> ProfileStatus {
     let mut status = ProfileStatus {
         name: name.clone(),
         signed_in: false,
+        uses,
         sign_in: SignIn::default(),
         problem: None,
     };

@@ -69,6 +69,8 @@ MCP servers. A change you make here changes them for all agents.
 {{BIN_NAME}} daemon reload-env                   # pick up changed secrets (shell, .env, secrets command)
 {{BIN_NAME}} auth status                         # OAuth profiles: signed in, expiry, scopes (never a token)
 {{BIN_NAME}} auth refresh <NAME>                 # renew a profile's access token now
+{{BIN_NAME}} auth use <NAME> key|oauth           # stored key/PAT instead of the sign-in, or back (user's choice)
+{{BIN_NAME}} auth exec <NAME> -- <program> ...   # run a program with that value in its environment (never shown)
 {{BIN_NAME}} doctor                              # daemon, paths, secrets and their source, skill status
 ```
 

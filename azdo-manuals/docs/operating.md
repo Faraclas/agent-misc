@@ -84,6 +84,31 @@ PATs expire (the organization may cap their lifetime). Make a new one with the s
 one was, and run `utcp daemon reload-env`. The manuals do not change, so there is nothing to regenerate. An expired
 PAT makes every call answer 401.
 
+### Signing in instead of a PAT (utcp 0.4.0 and later)
+
+Azure DevOps also accepts a Microsoft Entra access token where the manuals send the PAT, so utcp can sign you in and
+renew the token itself. The manuals don't change. In utcp's `oauth.toml` (see the OAuth section of the
+[utcp operating guide](../../utcp-rs/docs/operating.md)):
+
+```toml
+[profiles.AZURE_DEVOPS_EXT_PAT]
+issuer = "https://login.microsoftonline.com/<your-tenant-id>/v2.0"
+client_id = "04b07795-8ddb-461a-bbee-02f9e1bf7b46"     # Azure CLI's public client
+scopes = ["499b84ac-1321-427f-aa17-267ca6975798/.default", "offline_access"]   # Azure DevOps
+```
+
+Then `utcp auth login AZURE_DEVOPS_EXT_PAT` (add `--device-code` without a browser on that machine). Verified
+2026-12-06 against `dev.azure.com`, `feeds`, `analytics`, `vssps` and `almsearch`.
+
+- **The token has your full Azure DevOps rights.** PAT permissions (the two columns of `scopes.md`) don't apply to
+  it. To keep agents to reads, use `generate --read-only`, or a read-only PAT (next point).
+- **A PAT as the fallback:** keep the PAT where it was (`.env` or the secrets command). `utcp auth use
+  AZURE_DEVOPS_EXT_PAT key` makes calls use it instead of the sign-in, and `utcp auth use AZURE_DEVOPS_EXT_PAT
+  oauth` switches back. A profile that is not signed in does not fall back on its own: calls fail and say so.
+- **Commands that read `AZURE_DEVOPS_EXT_PAT` from the environment** (next section) get it from utcp with
+  `utcp auth exec AZURE_DEVOPS_EXT_PAT -- azdo-manuals generate --org <your-org> --stage`: the sign-in's token, or
+  the PAT after `auth use ... key`, never shown. An access token lasts about an hour, so use the PAT for longer runs.
+
 ### Commands that read the PAT from the environment
 
 `read-test` never needs the PAT in your shell: it calls through utcp, which has it (`search-test` only searches and
@@ -99,7 +124,8 @@ never the token:
 
 Set it for that one command rather than in your shell profile, from wherever you keep it, so the token does not land
 in your shell history, for example `AZURE_DEVOPS_EXT_PAT="$(<command that prints it>)" azdo-manuals generate ...`.
-The same PAT that utcp uses is right: `generate` only reads.
+With utcp 0.4.0 or later, `utcp auth exec AZURE_DEVOPS_EXT_PAT -- azdo-manuals generate ...` does this from utcp's
+own secrets (or its sign-in, above). The same PAT that utcp uses is right: `generate` only reads.
 
 ## 3. Upgrading azdo-manuals
 
