@@ -303,6 +303,7 @@ version = "0.1.5"
 dependencies = [
  "clap",
  "indexmap",
+ "libc",
  "regex",
  "serde_json",
  "sha2",

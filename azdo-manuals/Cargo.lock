@@ -91,6 +91,7 @@ dependencies = [
  "clap",
  "flate2",
  "indexmap",
+ "libc",
  "regex",
  "serde_json",
  "sha1",
