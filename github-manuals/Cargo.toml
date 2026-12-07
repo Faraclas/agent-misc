@@ -1,6 +1,6 @@
 [package]
 name = "github-manuals"
-version = "0.1.5"
+version = "0.1.6"
 edition = "2021"
 license = "MIT"
 authors = ["Elias Faraclas"]
@@ -14,7 +14,10 @@ indexmap = "2.14.2"
 regex = "1.13.2"
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
 sha2 = "0.10.9"
-ureq = { version = "3.5.2", features = ["platform-verifier"] }
+# TLS: rustls with aws-lc-rs and post-quantum key exchange preferred, chosen explicitly in http.rs (like utcp),
+# not by ureq's feature defaults, which changed in 3.6.
+ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "platform-verifier", "gzip"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

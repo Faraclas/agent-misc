@@ -23,6 +23,7 @@ pub const BROWSER_TIMEOUT: Duration = Duration::from_secs(300);
 /// The client for the identity provider: no redirects (a token endpoint never redirects, and
 /// following one could send the code elsewhere), bounded time.
 pub fn http_client() -> reqwest::Client {
+    crate::security::tls_ready();
     reqwest::Client::builder()
         .user_agent(concat!("utcp-rs/", env!("CARGO_PKG_VERSION")))
         .redirect(reqwest::redirect::Policy::none())

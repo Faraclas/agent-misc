@@ -218,6 +218,7 @@ pub fn build_secure_http_client() -> reqwest::Client {
     // The 60 s total timeout bounds the other transports. HTTP tool calls replace it per request with a
     // stall timeout (`transports::http::STALL_TIMEOUT`), so large uploads and downloads can take as long
     // as they keep moving.
+    tls_ready();
     let builder = reqwest::Client::builder()
         .user_agent(concat!("utcp-rs/", env!("CARGO_PKG_VERSION")))
         .redirect(redirect_policy)
@@ -230,6 +231,22 @@ pub fn build_secure_http_client() -> reqwest::Client {
     http2_settings(builder)
         .build()
         .expect("Failed to build secure rustls HTTP client")
+}
+
+/// Installs utcp's TLS crypto, aws-lc-rs with post-quantum key exchange preferred, as rustls' process default.
+/// Call it before building any HTTP or WebSocket client: reqwest (`-no-provider` features) and tokio-tungstenite
+/// take the process default. Idempotent; a default someone else installed first is kept.
+pub fn tls_ready() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    });
+}
+
+/// A plain `reqwest::Client` with utcp's TLS crypto installed first (tests and small helpers).
+pub fn plain_client() -> reqwest::Client {
+    tls_ready();
+    reqwest::Client::new()
 }
 
 /// HTTP/2 settings of the shared client, separate so tests can use them over plain TCP.
@@ -329,6 +346,7 @@ mod tests {
             }
         });
 
+        tls_ready();
         let client = http2_settings(reqwest::Client::builder().http2_prior_knowledge())
             .build()
             .unwrap();

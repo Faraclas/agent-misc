@@ -589,7 +589,8 @@ endpoints).
 - `ureq` 3, blocking, no async runtime. utcp uses `reqwest` on tokio; a short-lived CLI does not need tokio. The two
   must behave the same on the network (`AGENTS.md`, rule 8).
 - TLS through rustls with `rustls-platform-verifier`: the operating system's certificate store, so a company CA for
-  TLS inspection works. No OpenSSL.
+  TLS inspection works. No OpenSSL. The crypto provider is set explicitly, as utcp does: aws-lc-rs with post-quantum
+  key exchange preferred (`X25519MLKEM768`); `ureq` 3.6 changed its default provider, and rustls deprecated `ring`.
 - Proxies from `HTTPS_PROXY` / `ALL_PROXY`. The Windows system proxy is read by neither tool.
 - 60 s timeout per request; answers are limited to 256 MB as a guard against a runaway body. Any HTTP status is
   returned to the caller, which decides.

@@ -441,6 +441,7 @@ impl ClientTransport for GraphQLTransport {
             }
         }
 
+        crate::security::tls_ready();
         let (mut ws_stream, _) = connect_async(req).await?;
 
         // Send connection_init message (graphql-transport-ws protocol)

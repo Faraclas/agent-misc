@@ -1721,7 +1721,10 @@ mod tests {
         });
 
         let request = transport
-            .apply_auth(reqwest::Client::new().post("http://example.com"), &auth)
+            .apply_auth(
+                crate::security::plain_client().post("http://example.com"),
+                &auth,
+            )
             .unwrap()
             .build()
             .unwrap();

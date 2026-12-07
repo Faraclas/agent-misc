@@ -1,6 +1,6 @@
 [package]
 name = "azdo-manuals"
-version = "7.1.6"
+version = "7.1.7"
 edition = "2021"
 license = "MIT"
 authors = ["Elias Faraclas"]
@@ -18,7 +18,10 @@ regex = "1.13.2"
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
 sha1 = "0.11.0"
 tempfile = "3.27.0"
-ureq = { version = "3.5.2", features = ["platform-verifier"] }
+# TLS: rustls with aws-lc-rs and post-quantum key exchange preferred, chosen explicitly in http.rs (like utcp),
+# not by ureq's feature defaults, which changed in 3.6.
+ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "platform-verifier", "gzip"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

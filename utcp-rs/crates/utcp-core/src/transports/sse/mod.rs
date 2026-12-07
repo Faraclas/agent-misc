@@ -341,7 +341,7 @@ mod tests {
 
         let request = transport
             .apply_headers(
-                reqwest::Client::new().get("http://example.com"),
+                crate::security::plain_client().get("http://example.com"),
                 &prov,
                 Some("text/event-stream"),
                 &HashMap::new(),

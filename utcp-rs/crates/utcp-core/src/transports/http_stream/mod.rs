@@ -262,7 +262,7 @@ mod tests {
         });
         let request = transport
             .apply_auth(
-                reqwest::Client::new().get("http://example.com"),
+                crate::security::plain_client().get("http://example.com"),
                 &header_auth,
             )
             .unwrap()
@@ -278,7 +278,7 @@ mod tests {
         });
         let request = transport
             .apply_auth(
-                reqwest::Client::new().get("http://example.com"),
+                crate::security::plain_client().get("http://example.com"),
                 &query_auth,
             )
             .unwrap()
@@ -293,7 +293,7 @@ mod tests {
         });
         let request = transport
             .apply_auth(
-                reqwest::Client::new().get("http://example.com"),
+                crate::security::plain_client().get("http://example.com"),
                 &basic_auth,
             )
             .unwrap()
@@ -317,7 +317,10 @@ mod tests {
         });
 
         let err = transport
-            .apply_auth(reqwest::Client::new().get("http://example.com"), &auth)
+            .apply_auth(
+                crate::security::plain_client().get("http://example.com"),
+                &auth,
+            )
             .unwrap_err();
         assert!(err.to_string().contains("OAuth2 auth is not yet supported"));
     }

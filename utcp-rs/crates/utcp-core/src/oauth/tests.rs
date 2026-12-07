@@ -558,7 +558,7 @@ async fn the_loopback_ignores_answers_without_this_sign_ins_state() {
             .into_owned();
         let auth = url.to_string();
         tokio::spawn(async move {
-            let client = reqwest::Client::new();
+            let client = crate::security::plain_client();
             // A page that guesses: wrong state, then another path. Neither ends the sign-in.
             let r = client
                 .get(format!("{redirect}/?code=evil&state=guess"))

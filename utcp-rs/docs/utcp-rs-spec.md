@@ -44,7 +44,12 @@ the Agent Skills standard (`.agents/skills/`, plus `~/.copilot/skills/` for VS C
      index, warm HTTPS/TLS connection pools, persistent WebSockets, and a single-writer activity log ring buffer.
 3. **NO Node.js, Python, or System OpenSSL Runtime Dependencies:** Ship a single self-contained native binary (`utcp`
    on Linux, `utcp.exe` on Windows) using `rustls` (with OS native root certificates) so Gentoo (`cargo.eclass`) and
-   Windows (`windows-latest`) builds require zero external C/OpenSSL libraries.
+   Windows (`windows-latest`) builds require zero external C/OpenSSL libraries. TLS crypto is `aws-lc-rs` (built
+   from its bundled C sources by its build script) with post-quantum key exchange preferred: `X25519MLKEM768` on TLS
+   1.3 where the server supports it (measured 2026-12-07 against Cloudflare's test endpoint). `security::tls_ready`
+   installs it as rustls' process default before any client is built; `reqwest` and `tokio-tungstenite` use their
+   `-no-provider` features and take it. rustls deprecated its `ring` provider in 0.23.48 ("no support for
+   post-quantum algorithms"); `ring` remains only for the OAuth token files' ChaCha20-Poly1305 seal (0.4.1).
 4. **Sub-2ms / Sub-0.2ms Hot-Path Execution:**
    - **Daemon Mode:** Local IPC round-trip + in-memory schema lookup in **< 0.2 ms** on Linux and **< 1 ms** on Windows.
    - **Direct Mode:** Standalone process startup, config lookup, and schema resolution in **< 2 ms** on Linux and **< 10
@@ -1460,7 +1465,7 @@ do; changes to it are agreed with that repository.
   - Runs the full test suite on `ubuntu-latest` (`x86_64-unknown-linux-gnu`) and `windows-latest`
     (`x86_64-pc-windows-msvc`), testing both Direct Mode and Daemon Mode (Unix socket / Named Pipe), plus
     `--args-stdin` with JSON piped to the process's stdin (an integration test, on both platforms).
-  - Builds the release binaries: a static Linux `utcp` (`x86_64-unknown-linux-musl`, `musl-tools` for `ring`'s C code;
+  - Builds the release binaries: a static Linux `utcp` (`x86_64-unknown-linux-musl`, `musl-tools` for the C code of `ring` and `aws-lc-sys`;
     the job fails unless `file` reports a static binary) and `utcp.exe`. The glibc test build is not published.
   - Uploads release archives containing the binary, the rendered `SKILL.md`, `operating.md`, the platform's example
     secrets command (`secret-source.sh` or `secret-source.ps1`), `LICENSE`, `NOTICE` and

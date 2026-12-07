@@ -74,7 +74,8 @@ Analytics service's OData `$metadata`. A standalone crate with its own `Cargo.to
 8. **HTTP behaves like utcp's.** This crate uses `ureq` (blocking, no async runtime) while utcp uses `reqwest` on
    tokio; that is deliberate, a short-lived CLI does not need tokio. The two libraries have different defaults, so
    check network behavior against utcp's whenever `src/http.rs` or the `ureq` features change: trusted CAs come from
-   the system store (`platform-verifier`, so a CA installed for TLS inspection works), proxies come from
+   the system store (`platform-verifier`, so a CA installed for TLS inspection works), the TLS crypto is aws-lc-rs
+   with post-quantum key exchange preferred (set explicitly in `src/http.rs`, as utcp does), proxies come from
    `HTTPS_PROXY`/`ALL_PROXY` and the Windows system proxy is read by neither. Change both projects together, or say
    why they differ.
 

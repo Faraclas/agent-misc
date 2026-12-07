@@ -136,6 +136,7 @@ impl ClientTransport for WebSocketTransport {
             .ok_or_else(|| anyhow!("Provider is not a WebSocketProvider"))?;
 
         let req = self.build_request(ws_prov, &ws_prov.url)?;
+        crate::security::tls_ready();
         let (mut ws_stream, _) = connect_async(req).await?;
 
         // Request manual/tool list
@@ -204,6 +205,7 @@ impl ClientTransport for WebSocketTransport {
 
         crate::security::validate_url_security(&url, false)?;
         let req = self.build_request(ws_prov, &url)?;
+        crate::security::tls_ready();
         let (mut ws_stream, _) = connect_async(req).await?;
 
         let payload = serde_json::to_string(&args)?;
@@ -258,6 +260,7 @@ impl ClientTransport for WebSocketTransport {
 
         crate::security::validate_url_security(&url, false)?;
         let req = self.build_request(ws_prov, &url)?;
+        crate::security::tls_ready();
         let (mut ws_stream, _) = connect_async(req).await?;
 
         ws_stream

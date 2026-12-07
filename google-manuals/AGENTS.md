@@ -33,10 +33,12 @@ sign-in and approval snippets. A standalone crate with its own `Cargo.toml` and 
 5. **Scopes:** every tool must be covered by its product's `scopes` (read tools also by `read_scopes`), checked by a
    test against `google-tools.json` and by `check` against Google. Ask for the smallest set; a broader scope needs a
    reason in the spec.
-6. **utcp limits are not worked around here.** When utcp can't do what a server needs, the fix is a utcp-rs change.
-7. **No REST fallback.** Google's Workspace AI Tools Addendum requires agents to use the MCP servers (from
+6. **HTTP behaves like utcp's** (`check`'s requests): `ureq` with `platform-verifier` and the rustls crypto provider
+   set explicitly (aws-lc-rs, post-quantum key exchange preferred), like github-manuals, azdo-manuals and utcp.
+7. **utcp limits are not worked around here.** When utcp can't do what a server needs, the fix is a utcp-rs change.
+8. **No REST fallback.** Google's Workspace AI Tools Addendum requires agents to use the MCP servers (from
    2027-02-01); don't add REST tools.
-8. **Personal data:** live checks print counts and keys, never mail, file or calendar contents.
+9. **Personal data:** live checks print counts and keys, never mail, file or calendar contents.
 
 ## Testing
 

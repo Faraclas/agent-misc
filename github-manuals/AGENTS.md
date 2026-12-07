@@ -44,8 +44,9 @@ one file per API version) into utcp HTTP manuals plus a report. A standalone cra
    throwaway repository. Every DELETE's description has `generate::DELETE_NOTE` right after its summary.
 6. **utcp limits are not worked around here.** When utcp cannot send what an operation needs (a body on DELETE, a
    plain-text body), the operation is left out with a reason naming the limit, and the fix is a utcp-rs change.
-7. **HTTP behaves like utcp's.** `src/http.rs` uses `ureq` with `platform-verifier` (system CA store), like
-   azdo-manuals; keep the two in step.
+7. **HTTP behaves like utcp's.** `src/http.rs` uses `ureq` with `platform-verifier` (system CA store) and the
+   rustls crypto provider set explicitly (aws-lc-rs, post-quantum key exchange preferred), like azdo-manuals,
+   google-manuals and utcp; keep them in step.
 
 ## Testing
 

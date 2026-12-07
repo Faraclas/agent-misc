@@ -428,7 +428,7 @@ mod tests {
             location: "header".to_string(),
         });
 
-        let builder = reqwest::Client::new().get("http://example.com");
+        let builder = crate::security::plain_client().get("http://example.com");
         let builder = transport.apply_auth(builder, &auth).unwrap();
         let request = builder.build().unwrap();
 
@@ -453,7 +453,7 @@ mod tests {
             location: "query".to_string(),
         });
 
-        let builder = reqwest::Client::new().get("http://example.com");
+        let builder = crate::security::plain_client().get("http://example.com");
         let builder = transport.apply_auth(builder, &auth).unwrap();
         let request = builder.build().unwrap();
 
@@ -469,7 +469,7 @@ mod tests {
             password: "pass".to_string(),
         });
 
-        let builder = reqwest::Client::new().get("http://example.com");
+        let builder = crate::security::plain_client().get("http://example.com");
         let builder = transport.apply_auth(builder, &auth).unwrap();
         let request = builder.build().unwrap();
 
