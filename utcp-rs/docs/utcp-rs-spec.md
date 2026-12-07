@@ -172,6 +172,10 @@ upstream's core engine and outbound transports active out of the box:
         reported an error[ (<_meta google.com/error reason>)]: <the result's text>`: exit status 1 for `utcp call`, a
         failed item in `utcp batch`, `ok: false` in the activity record. Before 0.4.0 it printed as an answer with
         exit status 0.
+      - **Structured answers** (0.4.0, both eras): a result whose `content` is only the JSON text of its
+        `structuredContent` (one text block, or none), with no other keys, prints as the `structuredContent` value
+        alone: the data once, at the top level, as the tool's `outputs` describe it, so `--fields` and `--where`
+        reach its lists. Any other result prints whole (issue 028).
       - Answering `input_required` results is section 4.7 (approvals); legacy `elicitation/create` on SSE streams
         is not supported.
     - One stdio server process per manual is shared by all callers. A single reader task routes each answer to the

@@ -1482,7 +1482,49 @@ fn finish_call(result: Value) -> Result<Value> {
             .unwrap_or_default();
         return Err(anyhow!("the tool reported an error{reason}: {text}"));
     }
-    Ok(modern::clean_result(result))
+    Ok(structured_only(modern::clean_result(result)))
+}
+
+/// A result whose `content` only repeats its `structuredContent` as JSON text (what the MCP spec asks
+/// servers to send for older clients) becomes the structured value alone: the data once, as the
+/// tool's `outputSchema` (the manual's `outputs`) describes it, so `--fields` and `--where` reach it.
+/// Google's Workspace servers send every answer this way, which printed it twice (issue 028). A result
+/// with anything else (other content blocks, more text, `_meta`) is kept whole.
+fn structured_only(result: Value) -> Value {
+    let Some(obj) = result.as_object() else {
+        return result;
+    };
+    let Some(structured) = obj.get("structuredContent") else {
+        return result;
+    };
+    if obj
+        .keys()
+        .any(|k| k != "content" && k != "structuredContent")
+    {
+        return result;
+    }
+    let duplicate = match obj.get("content") {
+        None => true,
+        Some(Value::Array(blocks)) => match blocks.as_slice() {
+            [] => true,
+            [block] => {
+                block.get("type").and_then(Value::as_str) == Some("text")
+                    && block.as_object().is_some_and(|b| b.len() == 2)
+                    && block
+                        .get("text")
+                        .and_then(Value::as_str)
+                        .and_then(|t| serde_json::from_str::<Value>(t).ok())
+                        .is_some_and(|parsed| &parsed == structured)
+            }
+            _ => false,
+        },
+        Some(_) => false,
+    };
+    if duplicate {
+        structured.clone()
+    } else {
+        result
+    }
 }
 
 impl McpTransport {
@@ -2149,6 +2191,46 @@ mod tests {
 
     /// A Pydantic-style `inputSchema` (Google's `create_filter`): the nested objects live in `$defs` and the
     /// properties point there with a `$ref` beside their own description. The saved tool has them inlined.
+    /// Issue 028: Google sends every answer twice, as `structuredContent` and as its JSON text in
+    /// `content`. Only that exact duplicate is collapsed to the structured value.
+    #[test]
+    fn a_result_that_only_repeats_its_structured_content_prints_it_once() {
+        use serde_json::json;
+        let data = json!({"taskLists": [{"id": "a", "title": "One"}], "hasMoreItems": false});
+        let google = json!({
+            "content": [{"type": "text", "text": serde_json::to_string(&data).unwrap()}],
+            "structuredContent": data,
+            "resultType": "complete",
+        });
+        assert_eq!(finish_call(google).unwrap(), data);
+        // Pretty-printed or reordered text is the same JSON.
+        let pretty = json!({
+            "content": [{"type": "text", "text": "{\"hasMoreItems\": false,\n \"taskLists\": [{\"title\": \"One\", \"id\": \"a\"}]}"}],
+            "structuredContent": data,
+        });
+        assert_eq!(structured_only(pretty), data);
+        assert_eq!(structured_only(json!({"structuredContent": data})), data);
+        assert_eq!(
+            structured_only(json!({"content": [], "structuredContent": data})),
+            data
+        );
+        // Anything more is kept whole: other text, a second block, an image, extra keys, block fields.
+        for kept in [
+            json!({"content": [{"type": "text", "text": "Found 1 list."}], "structuredContent": data}),
+            json!({"content": [{"type": "text", "text": data.to_string()}, {"type": "text", "text": "more"}],
+                   "structuredContent": data}),
+            json!({"content": [{"type": "image", "data": "AAAA", "mimeType": "image/png"}], "structuredContent": data}),
+            json!({"content": [{"type": "text", "text": data.to_string()}], "structuredContent": data,
+                   "_meta": {"x": 1}}),
+            json!({"content": [{"type": "text", "text": data.to_string(), "annotations": {"audience": ["user"]}}],
+                   "structuredContent": data}),
+            json!({"content": [{"type": "text", "text": "{\"other\": 1}"}], "structuredContent": data}),
+            json!({"content": [{"type": "text", "text": "plain"}]}),
+        ] {
+            assert_eq!(structured_only(kept.clone()), kept);
+        }
+    }
+
     #[test]
     fn parse_tool_inlines_defs_of_an_mcp_input_schema() {
         let tool = serde_json::json!({

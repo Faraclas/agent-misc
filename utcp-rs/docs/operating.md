@@ -578,6 +578,10 @@ exactly matches the one key that differs only in case (`Commit.Author.Name` read
 keeps only the list items that match, before `--fields`. Use the tool's own filter arguments first (see `schema`):
 they make the server send less, while `--where` filters what came back.
 
+Answers of MCP servers that send structured data (`structuredContent`, such as Google's Workspace servers) print that
+data alone, at the top level, as `utcp schema` shows it under `outputs`. Before 0.4.0 they printed it twice, inside
+a `content` / `structuredContent` envelope, and `--fields` needed a `structuredContent.` prefix.
+
 ```sh
 utcp call <tool> '{...}' --where 'records.result=failed|canceled' --fields records.name
 utcp call <tool> '{...}' --where 'state!=closed' --where 'labels.name=bug'   # every condition must hold
