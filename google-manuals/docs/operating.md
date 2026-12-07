@@ -75,14 +75,21 @@ revoked by you before then.
 
 ## Chat
 
-`google_chat` reads conversations, spaces and memberships and sends messages. All nine tools are `(untested)`. Before
-using it:
+`google_chat` finds conversations (`search_conversations`), reads and searches messages, lists members, marks
+conversations read or unread, and reads or changes notification settings: these eight worked on a personal Google
+account (2026-12-07). `send_message` did not: Google answered "This tool cannot send messages in external spaces",
+even in a space with only that account in it, so on a personal account Chat is read-only in practice. Google
+Workspace accounts are expected to send within their organization (untested).
 
-- **Enable the Chat API** in the project (personal-mode setup does), and, for `send_message`, configure a **Chat
-  app** in the Cloud console (Google Chat API > Manage > Configuration: a name, an avatar URL, a description,
-  interactive features off). Reads don't need the app.
-- Google's Chat API is made for Google Workspace accounts; whether a personal `@gmail.com` account can use it is not
-  known yet.
+Setup, once, in the Cloud project of your OAuth client:
+
+1. Enable the **Google Chat API** and the **Chat MCP API** (personal-mode setup may have done it).
+2. Configure the Chat app: Google Chat API > **Manage** > **Configuration**. Personal accounts see "Users with
+   personal Google accounts can only create apps for personal use", which is fine. Leave "Build this Chat app as a
+   Workspace add-on" as it is (clearing it can't be undone). App name `Chat MCP`, avatar URL
+   `https://developers.google.com/chat/images/quickstart-app-avatar.png`, description `Chat MCP server`, turn
+   **Enable Interactive features** off (the endpoint fields then disappear), and save.
+3. The profile needs the six Chat scopes (`oauth.toml.snippet` has them); sign in again after adding them.
 
 ## Upgrades
 

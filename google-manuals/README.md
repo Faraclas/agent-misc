@@ -49,12 +49,13 @@ instead of loading nine MCP servers' tool lists into every conversation.
 | `google_tasks` | 9 | `tasksmcp.googleapis.com` | Google Tasks: task lists and tasks |
 | `google_people` | 3 | `people.googleapis.com` | Google contacts and your profile |
 
-Tool names, inputs and descriptions are Google's. 82 of the 93 tools worked in a live test on a personal Google
-account (2026-12-05/06); the other 11 start their description with `(untested)` and carry the tag `untested`: all
-of Chat (not tested yet), and `google_people.search_directory_people` and `google_drive.get_shared_drive_metadata`,
-which need a Google Workspace account (an organization's directory, shared drives). Where the live tests found
-something the descriptions don't say (Calendar list reads that refuse, where a new label's id is), the description
-ends with a `Note (google-manuals, from live tests)`.
+Tool names, inputs and descriptions are Google's. 90 of the 93 tools worked in a live test on a personal Google
+account (2026-12-05 to 07); the other three start their description with `(untested)` and carry the tag `untested`:
+`google_chat.send_message` (Google refuses it on a personal account: "cannot send messages in external spaces"),
+and `google_people.search_directory_people` and `google_drive.get_shared_drive_metadata`, which need a Google
+Workspace account (an organization's directory, shared drives). Where the live tests found something the
+descriptions don't say (Calendar list reads that refuse, where a new label's id is), the description ends with a
+`Note (google-manuals, from live tests)`.
 
 Google Sites has no MCP server, so there is no Sites manual. Classroom and Universal Search are in Google's
 Developer Preview program and left out.
@@ -113,7 +114,7 @@ Google has no shared client for this: each user makes one in their own Google Cl
 3. Copy the client id into the profile, and store the client secret as `GOOGLE_WORKSPACE_CLIENT_SECRET` where utcp
    reads secrets (or write `client_secret = "ask"` to type it at each sign-in). Google wants the secret even from a
    desktop client.
-4. For `google_chat.send_message`, Google also wants a Chat app configured in that project (operating guide).
+4. For Chat, Google also wants a Chat app configured in that project (operating guide, "Chat").
 
 Google Workspace accounts can do the same with an "Internal" app instead of personal mode; the administrator may
 need to allow it.

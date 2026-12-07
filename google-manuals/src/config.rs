@@ -129,7 +129,7 @@ pub fn product(name: &str) -> Option<&'static Product> {
     PRODUCTS.iter().find(|p| p.name == name)
 }
 
-/// Tools that worked in a live test (2026-12-05/06, a personal Google account, on test items the run created). Any
+/// Tools that worked in a live test (2026-12-05 to 07, a personal Google account, on test items the run created). Any
 /// other tool's description starts with `(untested)` and it gets the tag `untested`.
 pub const TESTED: &[&str] = &[
     "google_calendar.create_event",
@@ -141,6 +141,14 @@ pub const TESTED: &[&str] = &[
     "google_calendar.search_events",
     "google_calendar.suggest_time",
     "google_calendar.update_event",
+    "google_chat.get_notification_settings",
+    "google_chat.list_memberships",
+    "google_chat.list_messages",
+    "google_chat.mark_as_read",
+    "google_chat.mark_as_unread",
+    "google_chat.search_conversations",
+    "google_chat.search_messages",
+    "google_chat.update_notification_settings",
     "google_docs.read_doc",
     "google_docs.update_doc",
     "google_drive.add_comment_reply",
@@ -265,6 +273,11 @@ pub const NOTES: &[(&str, &str)] = &[
         "google_gmail.create_filter",
         "Needs the gmail.settings.basic scope (in google-manuals' sign-in profile). No tool deletes a filter or a \
          label: remove them in Gmail.",
+    ),
+    (
+        "google_chat.send_message",
+        "On a personal Google account Google refused it, even in a space with only that account in it: \"This tool \
+         cannot send messages in external spaces.\" (2026-12-07). The other Chat tools work there.",
     ),
     (
         "google_drive.add_comment_reply",

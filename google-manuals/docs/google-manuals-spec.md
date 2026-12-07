@@ -56,10 +56,11 @@ now; a tool added since the review is generated as `(untested)` and reported (`n
 
 ## Tested and untested
 
-`config::TESTED` lists the tools that worked live (2026-12-05/06), on a personal Google account, on test items the
+`config::TESTED` lists the tools that worked live (2026-12-05 to 07), on a personal Google account, on test items the
 test run created (Elias's OK for each write), cleaned up afterwards. Approval questions were answered in utcp's
-agent mode (`ALLOW_ONCE`) and once through the desktop dialog. Untested: Chat (all nine; needs a Chat app and a
-sign-in with Chat scopes), `people.search_directory_people` and `drive.get_shared_drive_metadata` (Workspace
+agent mode (`ALLOW_ONCE`) and once through the desktop dialog. Chat ran in a separate utcp setup with only the Chat
+scopes, in a space made for the test. Untested: `chat.send_message` (refused on a personal account: "cannot send
+messages in external spaces"), `people.search_directory_people` and `drive.get_shared_drive_metadata` (Workspace
 accounts only). Tests that needed a second account (an invitation for `respond_to_event`, another owner's file for
 `request_access`) used one, with its owner's OK.
 

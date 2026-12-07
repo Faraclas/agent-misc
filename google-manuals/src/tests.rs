@@ -151,7 +151,7 @@ fn the_configuration_names_real_tools() {
         TESTED.iter().all(|t| seen.insert(*t)),
         "TESTED has duplicates"
     );
-    // Untested: all of Chat, and the two tools personal accounts can't use.
+    // Untested: the three tools Google refuses on a personal account.
     let untested: Vec<String> = PRODUCTS
         .iter()
         .flat_map(|p| {
@@ -161,10 +161,14 @@ fn the_configuration_names_real_tools() {
         })
         .filter(|t| !TESTED.contains(&t.as_str()))
         .collect();
-    assert_eq!(untested.len(), 11, "{untested:?}");
-    assert!(untested.iter().all(|t| t.starts_with("google_chat.")
-        || t == "google_people.search_directory_people"
-        || t == "google_drive.get_shared_drive_metadata"));
+    assert_eq!(
+        untested,
+        [
+            "google_drive.get_shared_drive_metadata",
+            "google_chat.send_message",
+            "google_people.search_directory_people",
+        ]
+    );
 }
 
 #[test]
