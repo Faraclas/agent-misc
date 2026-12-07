@@ -1,0 +1,14 @@
+# Natural agent queries for the Azure Resource Manager and Azure AI manuals (`azure_core`, `azure_ai`).
+
+list accessible azure subscriptions -> azure_core.list_subscriptions
+list resource groups in azure subscription -> azure_core.list_resource_groups
+list azure resources inside a resource group -> azure_core.list_rg_resources
+list azure key vaults in subscription -> azure_core.list_key_vaults
+list azure virtual machines across subscription -> azure_core.list_virtual_machines
+query azure monitor token usage and latency metrics -> azure_core.query_resource_metrics
+query azure subscription cost and spend -> azure_core.query_subscription_cost
+list azure ai foundry and openai accounts -> azure_ai.list_ai_accounts
+list foundation models available in azure region -> azure_ai.list_location_models
+check regional model tpm deployment capacity -> azure_ai.list_model_capacities
+list azure openai model deployments -> azure_ai.list_deployments
+provision new azure openai model deployment -> azure_ai.create_or_update_deployment

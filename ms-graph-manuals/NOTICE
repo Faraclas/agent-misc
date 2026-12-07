@@ -1,0 +1,10 @@
+ms-graph-manuals is licensed under the MIT License (see the LICENSE file at the root of this repository).
+
+It reads, at run time, Microsoft's OpenAPI description of the Microsoft Graph REST API from
+microsoftgraph/msgraph-metadata (https://github.com/microsoftgraph/msgraph-metadata), MIT License,
+Copyright (c) Microsoft Corporation. That file is not included in this repository. Manuals generated from it adapt
+operation, parameter and schema descriptions from it.
+
+Microsoft, Microsoft 365, Microsoft Graph, OneDrive, SharePoint, Excel, OneNote, Outlook, Planner, Microsoft Teams and
+Microsoft To Do are trademarks of the Microsoft group of companies. This project is not affiliated with or endorsed by
+Microsoft.

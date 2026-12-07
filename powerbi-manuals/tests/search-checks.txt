@@ -1,0 +1,12 @@
+# Natural agent queries for the Microsoft Power BI REST API manual (`powerbi`).
+
+list power bi workspaces -> powerbi.list_workspaces
+list users with access to power bi workspace -> powerbi.list_workspace_users
+list power bi datasets semantic models in workspace -> powerbi.list_workspace_datasets | powerbi.list_my_datasets
+execute dax query evaluate on power bi semantic model -> powerbi.execute_dax_query | powerbi.execute_my_dax_query
+check power bi dataset refresh history status and errors -> powerbi.list_refresh_history
+trigger on demand refresh for power bi dataset -> powerbi.refresh_dataset
+list pages and tabs inside power bi report -> powerbi.list_report_pages
+export power bi report to pdf or pptx -> powerbi.start_report_export
+download exported power bi report pdf file -> powerbi.download_exported_report
+list visual tiles on power bi dashboard -> powerbi.list_dashboard_tiles

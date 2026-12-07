@@ -1,0 +1,199 @@
+openapi: 3.0.4
+info:
+  title: Mini Microsoft Graph Test Fixture
+  version: v1.0
+paths:
+  /me:
+    get:
+      summary: Get me
+      operationId: me.user.GetUser
+      parameters:
+        - name: $select
+          in: query
+          description: Select properties to be returned
+          schema:
+            type: array
+            items:
+              type: string
+      responses:
+        2XX:
+          description: Retrieved entity
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/microsoft.graph.user'
+  /search/query:
+    post:
+      summary: Invoke action query
+      operationId: search.query
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                requests:
+                  type: array
+                  items:
+                    type: object
+      responses:
+        2XX:
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  value:
+                    type: array
+                    items:
+                      type: object
+  '/drives/{drive-id}/items/{driveItem-id}/content':
+    parameters:
+      - name: drive-id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: driveItem-id
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      summary: Get item content
+      parameters:
+        - name: $format
+          in: query
+          schema:
+            type: string
+      responses:
+        2XX:
+          description: Binary stream
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+    put:
+      summary: Replace item content
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+      responses:
+        2XX:
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/microsoft.graph.driveItem'
+  '/me/onenote/sections/{onenoteSection-id}/pages':
+    parameters:
+      - name: onenoteSection-id
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      summary: Create OneNote page
+      responses:
+        2XX:
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/microsoft.graph.entity'
+  '/planner/tasks/{plannerTask-id}':
+    parameters:
+      - name: plannerTask-id
+        in: path
+        required: true
+        schema:
+          type: string
+    patch:
+      summary: Update plannerTask
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/microsoft.graph.plannerTask'
+      responses:
+        2XX:
+          description: Updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/microsoft.graph.plannerTask'
+    delete:
+      summary: Delete plannerTask
+      responses:
+        '204':
+          description: No Content
+components:
+  schemas:
+    microsoft.graph.entity:
+      type: object
+      required:
+        - '@odata.type'
+      properties:
+        id:
+          type: string
+          description: Unique identifier for the entity. Read-only.
+    microsoft.graph.user:
+      allOf:
+        - $ref: '#/components/schemas/microsoft.graph.entity'
+        - type: object
+          properties:
+            displayName:
+              type: string
+              description: Name displayed in the address book.
+            mail:
+              type: string
+              description: SMTP address for the user. Read-only.
+            manager:
+              anyOf:
+                - $ref: '#/components/schemas/microsoft.graph.user'
+                - type: object
+                  nullable: true
+              x-ms-navigationProperty: true
+    microsoft.graph.driveItem:
+      allOf:
+        - $ref: '#/components/schemas/microsoft.graph.entity'
+        - type: object
+          properties:
+            name:
+              type: string
+              description: The name of the item. Read-write.
+            eTag:
+              type: string
+              description: eTag for the entire item. Read-only.
+            size:
+              type: integer
+              format: int64
+              description: Size of the item in bytes. Read-only.
+            children:
+              type: array
+              items:
+                $ref: '#/components/schemas/microsoft.graph.driveItem'
+              x-ms-navigationProperty: true
+    microsoft.graph.plannerTask:
+      allOf:
+        - $ref: '#/components/schemas/microsoft.graph.entity'
+        - type: object
+          properties:
+            title:
+              type: string
+              description: Title of the task.
+            percentComplete:
+              type: integer
+              format: int32
+              description: Percentage of task completion.
+            createdBy:
+              type: object
+              description: Identity of the creator. Read-only.
