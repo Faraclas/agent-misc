@@ -23,8 +23,12 @@ A fast, cross-platform (Linux & Windows), direct **Universal Tool Calling Protoc
   takes about 12 ms standalone and 7 ms through the daemon (Linux, measured 2026-12-01).
 - **Secrets Stay Where You Keep Them:** manuals store `${VAR}` placeholders only; an optional secrets command prints
   the values from a shell file, `pass` or a keyring, so the daemon has them at login without copying them anywhere.
-  For OAuth APIs (Microsoft Graph, Google), `utcp auth login` signs in once and calls get refreshed tokens, kept
-  encrypted with a key in the OS keyring.
+  For OAuth APIs (Microsoft Graph, Google, Azure DevOps), `utcp auth login` signs in once and calls get refreshed
+  tokens, kept encrypted with a key in the OS keyring; `utcp auth use` switches to a stored key and back, and
+  `utcp auth exec` hands a token to another program without showing it.
+- **Both MCP Eras, With Approvals:** speaks MCP 2026-07-28 (stateless, per-request metadata) and the older versions,
+  found per server at import, and answers a server's approval questions ("Allow utcp to use send_message?") the way
+  `approvals.toml` says: a desktop dialog, a fixed rule, or the calling agent.
 - **Staging:** `utcp stage` adds a manual without agents seeing it; `diff` (what changed in each tool),
   `search --staged` and `call --staged`, then `promote <name>` (or `discard`), and `rollback` to the version a promote
   replaced.
@@ -43,7 +47,7 @@ Install: `dev-util/utcp` from [`adaptive-overlay`](https://github.com/Faraclas/a
 Linux and Windows archives on the Releases page (tags `utcp-rs-v*`); see the
 [installation section](./utcp-rs/README.md#installation).
 
-Docs: [operating guide](./utcp-rs/docs/operating.md), [specification](./utcp-rs/docs/utcp-rs-spec.md) (`v1.15`),
+Docs: [operating guide](./utcp-rs/docs/operating.md), [specification](./utcp-rs/docs/utcp-rs-spec.md) (`v1.18`),
 [issue log](./utcp-rs/issues/README.md) (upstream `rs-utcp` bugs and Windows fixes),
 [contributor rules](./utcp-rs/AGENTS.md).
 
@@ -94,6 +98,24 @@ A generator that turns GitHub's OpenAPI description of the REST API (version 202
 
 Docs: [README](./github-manuals/README.md), [operating guide](./github-manuals/docs/operating.md),
 [specification](./github-manuals/docs/github-manuals-spec.md), [contributor rules](./github-manuals/AGENTS.md).
+
+### [`google-manuals/`](./google-manuals/)
+
+A generator for utcp manuals of Google Workspace's MCP servers (Gmail, Drive, Docs, Sheets, Slides, Calendar, Chat,
+Tasks, People): nine manuals, 93 tools, so agents use a Google account through `utcp` instead of nine MCP servers'
+tool lists.
+
+- **Built on Google's own servers:** `generate` reads each server through `utcp import-mcp` (no sign-in needed) and
+  adds the sign-in header, notes from live tests, `(untested)` marks and search wording. 90 of the 93 tools worked
+  live on a personal account; the other three can't work there (Workspace-only, or refused by Google).
+- **Sign-in and approvals included:** it writes the `oauth.toml` profile with the scopes each tool needs (read from
+  Google's metadata) and an `approvals.toml` for Google's approval questions. Google's servers take OAuth only.
+- **Keeps up with Google:** `check` compares Google's tool lists and scopes with the reviewed list; `search-test`
+  checks that agents' searches find the right tools (39 of 39 in the top 3).
+- **One static binary** (Rust), offline tests in CI, release archives for Linux and Windows. Needs utcp 0.4.0.
+
+Docs: [README](./google-manuals/README.md), [operating guide](./google-manuals/docs/operating.md),
+[specification](./google-manuals/docs/google-manuals-spec.md), [contributor rules](./google-manuals/AGENTS.md).
 
 ### [`ms-graph-manuals/`](./ms-graph-manuals/)
 
@@ -167,7 +189,8 @@ This project is licensed under the [MIT License](./LICENSE). `utcp-rs/crates/utc
 [rs-utcp](https://github.com/universal-tool-calling-protocol/rs-utcp) 0.3.2 (`MIT OR Apache-2.0`); see
 [`utcp-rs/NOTICE`](./utcp-rs/NOTICE). `azdo-manuals` reads Microsoft's MIT-licensed API specs at run time; see
 [`azdo-manuals/NOTICE`](./azdo-manuals/NOTICE). `github-manuals` reads GitHub's MIT-licensed API description at run
-time; see [`github-manuals/NOTICE`](./github-manuals/NOTICE). `ms-graph-manuals` reads Microsoft's MIT-licensed Graph
+time; see [`github-manuals/NOTICE`](./github-manuals/NOTICE). `google-manuals` reads Google's MCP servers at run
+time; see [`google-manuals/NOTICE`](./google-manuals/NOTICE). `ms-graph-manuals` reads Microsoft's MIT-licensed Graph
 OpenAPI description at run time; see [`ms-graph-manuals/NOTICE`](./ms-graph-manuals/NOTICE),
 [`ms-workIQ-manuals/NOTICE`](./ms-workIQ-manuals/NOTICE), [`azure-manuals/NOTICE`](./azure-manuals/NOTICE),
 [`powerbi-manuals/NOTICE`](./powerbi-manuals/NOTICE), and
