@@ -226,6 +226,7 @@ fn logon_session_hint(message: &str) -> &'static str {
     let lower = message.to_ascii_lowercase();
     if lower.contains("1312")
         || lower.contains("0x80070520")
+        || lower.contains("no_such_logon_session")
         || lower.contains("logon session does not exist")
     {
         "This Windows session has no Credential Manager (an SSH session signed in with a key has \
@@ -514,6 +515,8 @@ mod tests {
     #[test]
     fn a_missing_logon_session_says_to_sign_in_from_the_desktop() {
         for message in [
+            // Measured on Windows 11 (puma, 2026-12-07) from a key-based OpenSSH session.
+            "Couldn't access platform storage: Windows ERROR_NO_SUCH_LOGON_SESSION",
             "Platform secure storage failure: A specified logon session does not exist. It may already \
              have been terminated. (0x80070520)",
             "Windows error 1312",

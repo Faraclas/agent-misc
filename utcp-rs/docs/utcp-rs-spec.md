@@ -564,8 +564,9 @@ redirect-URI documentation, RFC 8252 and RFC 9700.
     themselves can't go there: Credential Manager holds at most 2,560 bytes per secret, and one Entra access token
     is 3,424 bytes. Without a keyring the command fails and names `key-file`; there is no silent fallback (as
     Microsoft Graph CLI's token cache refuses unencrypted storage, unlike `gh`'s plaintext fallback). Windows'
-    `ERROR_NO_SUCH_LOGON_SESSION` (1312, `0x80070520`: an OpenSSH session signed in with a key, an S4U logon
-    without Credential Manager) adds: sign in from the desktop or an RDP session.
+    `ERROR_NO_SUCH_LOGON_SESSION` (1312, `0x80070520`; matched by any of the three, or by "logon session does not
+    exist": an OpenSSH session signed in with a key, an S4U logon without Credential Manager) adds: sign in from the
+    desktop or an RDP session.
   - `store = "key-file"`, `key_file = "<path>"`: the key in a file created with `0600` and `create_new`; on Unix a
     file that isn't a regular file owned by the user, or that group or others can read, is refused.
 - **Calls (`tokens_for_call`, from `execute_loaded_tool`, so direct mode, the daemon and both kinds of `batch`):**
