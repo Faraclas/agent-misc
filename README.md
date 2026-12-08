@@ -140,9 +140,10 @@ Docs: [README](./ms-graph-manuals/README.md), [operating guide](./ms-graph-manua
 
 ### [`ms-workIQ-manuals/`](./ms-workIQ-manuals/)
 
-A generator that emits the `workiq` utcp HTTP manual (`create_conversation` and synchronous grounded `chat`) for
-Microsoft Work IQ REST (`workiq.svc.cloud.microsoft/rest`) or the Graph-hosted Microsoft 365 Copilot Chat REST API
-(`--copilot-chat`), with per-turn enterprise/web grounding and SharePoint/OneDrive file-context controls.
+A generator that emits the `workiq` utcp HTTP manual for Microsoft 365 Copilot on Microsoft Graph (`--copilot-chat`, 5
+tools: `v1.0/copilot` semantic `retrieve_context`, `list_meeting_ai_insights`, and `get_meeting_ai_insight`, plus
+`beta/copilot` `create_conversation` and synchronous `chat`) or standalone Microsoft Work IQ REST
+(`workiq.svc.cloud.microsoft/rest`, 2 tools), with per-turn enterprise/web grounding and file-URI context controls.
 
 Docs: [README](./ms-workIQ-manuals/README.md), [operating guide](./ms-workIQ-manuals/docs/operating.md),
 [specification](./ms-workIQ-manuals/docs/ms-workiq-manuals-spec.md),

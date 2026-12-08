@@ -17,14 +17,14 @@ const HELP_TEMPLATE: &str =
 
 const GETTING_STARTED: &str = "\
 Getting started:
-  1. ms-workiq-manuals generate --stage
-     Writes workiq.utcp.json (or pass --copilot-chat for the Graph M365 Copilot Chat endpoint) and stages it in utcp.
+  1. ms-workiq-manuals generate --copilot-chat --stage
+     Writes workiq.utcp.json for Microsoft 365 Copilot on Graph (or omit --copilot-chat for standalone Work IQ REST) and stages it in utcp.
   2. Configure WORKIQ_TOKEN in ~/.config/utcp/oauth.toml and sign in:
      utcp auth login WORKIQ_TOKEN   (then check with: utcp doctor)
   3. Review and test: utcp diff workiq, ms-workiq-manuals search-test --staged
   4. Activate:        utcp promote workiq";
 
-/// Generate utcp HTTP manual (`workiq`) for Microsoft Work IQ REST and M365 Copilot Chat REST APIs.
+/// Generate utcp HTTP manual (`workiq`) for Microsoft Work IQ REST and Microsoft 365 Copilot Graph APIs.
 #[derive(Parser)]
 #[command(
     name = "ms-workiq-manuals",
@@ -41,7 +41,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Write the `workiq` manual and `report.json`
+    /// Write the `workiq` manual, `scopes.md`, and `report.json`
     Generate(GenerateArgs),
     /// Check that agents find the `workiq` tools with `utcp search` (read-only)
     SearchTest(SearchTestArgs),
@@ -54,7 +54,7 @@ struct GenerateArgs {
     /// Output folder [default: ~/.local/share/ms-workiq-manuals]
     #[arg(long)]
     out: Option<PathBuf>,
-    /// Target Graph-hosted Microsoft 365 Copilot Chat API (`https://graph.microsoft.com/beta/copilot`) instead of `workiq.svc.cloud.microsoft/rest`
+    /// Target Microsoft 365 Copilot on Microsoft Graph (`v1.0/copilot` retrieval & meeting AI insights + `beta/copilot` chat) instead of `workiq.svc.cloud.microsoft/rest`
     #[arg(long)]
     copilot_chat: bool,
     /// Stage `workiq` in utcp (`utcp stage`)
@@ -135,6 +135,7 @@ fn run_generate(args: GenerateArgs) -> Result<(), String> {
     };
     let out_dir = args.out.unwrap_or_else(default_out_dir);
     let gen = generate::generate(target);
+    let tool_count = gen.report["total_tools"].as_u64().unwrap_or(0);
 
     let manual_path = out_dir.join(format!("{MANUAL_NAME}.utcp.json"));
     write_json(&manual_path, &gen.manual).map_err(|e| format!("{}: {e}", manual_path.display()))?;
@@ -144,7 +145,7 @@ fn run_generate(args: GenerateArgs) -> Result<(), String> {
         .map_err(|e| format!("{}/scopes.md: {e}", out_dir.display()))?;
 
     println!(
-        "Wrote {MANUAL_NAME} (2 tools, {}) to {}",
+        "Wrote {MANUAL_NAME} ({tool_count} tools, {}) to {}",
         target.label(),
         out_dir.display()
     );
@@ -166,6 +167,43 @@ fn run_generate(args: GenerateArgs) -> Result<(), String> {
     Ok(())
 }
 
+fn registered_tools_in_workiq(bin: &Path, staged: bool) -> BTreeSet<String> {
+    let mut cmd = vec!["list", MANUAL_NAME, "--json"];
+    if staged {
+        cmd.push("--staged");
+    }
+    let Ok(raw) = utcp::output(bin, &cmd) else {
+        return BTreeSet::new();
+    };
+    let Ok(val) = serde_json::from_slice::<Value>(&raw) else {
+        return BTreeSet::new();
+    };
+    let mut out = BTreeSet::new();
+    for arr in [
+        val.as_array(),
+        val.get("tools").and_then(Value::as_array),
+        val.get("results").and_then(Value::as_array),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        for item in arr {
+            if let Some(name) = item
+                .get("name")
+                .and_then(Value::as_str)
+                .or_else(|| item.as_str())
+            {
+                if name.contains('.') {
+                    out.insert(name.to_string());
+                } else {
+                    out.insert(format!("{MANUAL_NAME}.{name}"));
+                }
+            }
+        }
+    }
+    out
+}
+
 fn run_search_test(args: SearchTestArgs) -> Result<i32, String> {
     let bin = utcp_bin(args.utcp.as_deref());
     utcp::check_version(&bin)?;
@@ -182,7 +220,7 @@ fn run_search_test(args: SearchTestArgs) -> Result<i32, String> {
     let list_raw = utcp::output(&bin, &list_cmd)?;
     let list_val: Value =
         serde_json::from_slice(&list_raw).map_err(|e| format!("utcp list --json: {e}"))?;
-    let mut registered = BTreeSet::new();
+    let mut registered_manuals = BTreeSet::new();
     for arr in [
         list_val.as_array(),
         list_val.get("manuals").and_then(Value::as_array),
@@ -197,14 +235,28 @@ fn run_search_test(args: SearchTestArgs) -> Result<i32, String> {
                 .and_then(Value::as_str)
                 .or_else(|| item.as_str())
             {
-                registered.insert(name.to_string());
+                registered_manuals.insert(name.to_string());
             }
         }
     }
 
+    let workiq_tools = registered_tools_in_workiq(&bin, args.staged);
+
     let limit = search_test::LIMIT.max(args.top).to_string();
     let mut failures = 0usize;
+    let mut evaluated = 0usize;
     for case in &cases {
+        // When testing standalone Work IQ mode (2 tools), skip Graph-only v1.0 cases cleanly.
+        if !workiq_tools.is_empty()
+            && case
+                .tools
+                .iter()
+                .all(|t| search_test::manual_of(t) == MANUAL_NAME && !workiq_tools.contains(t))
+        {
+            println!("SKIP     {:<32} <- {}", case.tools[0], case.query);
+            continue;
+        }
+        evaluated += 1;
         let mut s_cmd = vec!["search", &case.query, "--limit", &limit, "--json"];
         if args.staged {
             s_cmd.push("--staged");
@@ -224,7 +276,7 @@ fn run_search_test(args: SearchTestArgs) -> Result<i32, String> {
                 }
             }
         }
-        match search_test::rank_of(case, &names, &registered) {
+        match search_test::rank_of(case, &names, &registered_manuals) {
             Some((r, tool)) if r <= args.top => {
                 println!("PASS  #{r:<2} {tool:<32} <- {}", case.query);
             }
@@ -236,6 +288,9 @@ fn run_search_test(args: SearchTestArgs) -> Result<i32, String> {
                 println!("FAIL  {rank} {:<32} <- {}", case.tools[0], case.query);
             }
         }
+    }
+    if evaluated == 0 {
+        return Err("no search-test cases matched registered tools".into());
     }
     Ok(if failures == 0 { 0 } else { 1 })
 }
