@@ -1242,7 +1242,8 @@ pub const NOTES: &[(&str, &str)] = &[
     ),
     (
         "repos/list-for-authenticated-user",
-        "These are the current user's repositories (my repositories): their own and the ones shared with them.",
+        "These are the current user's repositories (my repositories, my repos): their own and the ones shared with \
+         them.",
     ),
     (
         "activity/list-notifications-for-authenticated-user",

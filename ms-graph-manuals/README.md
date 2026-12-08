@@ -37,17 +37,24 @@ To Do, and directory tools through `utcp` (`search` -> `schema` -> `call`) witho
 | Manual | Tools | Workload coverage | Hint for `--hint` |
 | --- | ---: | --- | --- |
 | `msgraph_files` | 22 | OneDrive & SharePoint drives, folders, path lookup, sharing URLs, binary download, Word/PowerPoint/Excel -> PDF export, no-overwrite upload (`409`), `If-Match` conditional replace (`412`) | OneDrive and SharePoint files, folders, drives, sites |
-| `msgraph_search` | 1 | Unified Microsoft Search (`POST /search/query`) KQL across files (Word, PowerPoint, Excel, PDF full-text), SharePoint, Outlook mail, and calendar events | Microsoft 365 search across files, mail, sites, events |
+| `msgraph_search` | 1 | Unified Microsoft Search (`POST /search/query`) KQL across files (Word, PowerPoint, Excel, PDF full-text), SharePoint, Outlook mail, and calendar events | Search OneDrive, SharePoint, Outlook mail, Teams, events |
 | `msgraph_sites` | 21 | SharePoint sites, hostname/path resolution, Microsoft Lists, columns, list items, and modern pages | SharePoint sites, Microsoft Lists, columns, pages |
 | `msgraph_excel` | 24 | Excel `.xlsx` workbooks: sessions (`workbook-session-id`), worksheets, tables, rows, cell ranges, formulas | Excel workbooks: sheets, tables, rows, cell ranges |
 | `msgraph_onenote` | 22 | Personal, SharePoint site, and M365 Group OneNote notebooks, section groups, sections, pages, and HTML content | OneNote notebooks, section groups, sections, pages |
-| `msgraph_mail` | 26 | Outlook messages, folders, attachments (metadata and raw binary download), drafts, reply/forward, send, move | Outlook mail: messages, folders, attachments, send |
+| `msgraph_mail` | 26 | Outlook messages, folders, attachments (metadata and raw binary download), drafts, reply/forward, send, move | Outlook email: messages, inbox, folders, attachments, send |
 | `msgraph_calendar` | 18 | Outlook calendars, `calendarView` date-range expansion, events, RSVP actions, free/busy schedules | Outlook calendars, calendar views, events, schedules |
 | `msgraph_teams` | 25 | Joined Teams, team members, channels, channel `filesFolder`, messages/replies/edits, 1:1 & group chats | Microsoft Teams: teams, channels, messages, chats |
 | `msgraph_meetings` | 10 | Teams online meetings, speaker-attributed WebVTT (`text/vtt`) transcripts, MP4 recordings, attendance reports | Teams online meetings, VTT speaker transcripts, recordings |
 | `msgraph_presence` | 3 | Live Microsoft Teams user presence, availability, activity, and bulk status lookup (`Presence.Read.All`) | Microsoft Teams live user presence, availability, status |
 | `msgraph_tasks` | 33 | Microsoft Planner (plans, buckets, tasks, checklists with `If-Match` ETag guards) and Microsoft To Do | Microsoft Planner plans and tasks, Microsoft To Do |
 | `msgraph_users` | 15 | Signed-in profile (`/me`), colleague lookup, manager/direct reports, M365 groups, organization info | Microsoft 365 users, profile, groups, organization |
+
+**Finding the tools:** tools for your own notebooks, drives and mail have plain names (`msgraph_onenote.list_pages`;
+a site's or a group's copy says so: `list_site_pages`). Where Graph's wording misses what people ask for ("read my
+email", "what is on my calendar today", "who am I"), a tool's description adds a plain sentence in those words
+(`PEOPLE_WORDS` in `src/config.rs`), and each hint names its products with their capitals, which `utcp search`
+(0.4.2+) uses to rank the tools of a product a query names first. In 0.1.2 the 14 OneNote tools named `*_my_*` lost
+the `my` (`list_my_pages` is now `list_pages`): run `generate --stage` again, then `utcp diff` and promote.
 
 **Word (`.docx`) and PowerPoint (`.pptx`) workflows:** Microsoft Graph provides no server-side paragraph or slide REST
 model. Agents edit Word and PowerPoint documents through `msgraph_files`: read current `eTag` (`get_item`), download

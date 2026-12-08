@@ -6,9 +6,10 @@ use std::fs;
 
 /// Format tag at the start of `search_index.bin`. Bump it whenever the layout or the meaning of a field changes (`4`:
 /// precomputed [`SearchWords`] replace the lowercased `search_blob`; `5`: `read_only`, `SearchWords::name_alt`, no
-/// repeated words; `6`: [`IndexedTool::required`]; `7`: [`SearchWords::args`]): a file with another tag is treated as missing and rebuilt from the
-/// registry instead of failing to decode or giving stale results.
-pub const SEARCH_INDEX_MAGIC: [u8; 8] = *b"UTCPIDX7";
+/// repeated words; `6`: [`IndexedTool::required`]; `7`: [`SearchWords::args`]; `8`: [`SearchWords::service`] and
+/// [`SearchWords::rest`], prose words also whole): a file with another tag is treated as missing and rebuilt from
+/// the registry instead of failing to decode or giving stale results.
+pub const SEARCH_INDEX_MAGIC: [u8; 8] = *b"UTCPIDX8";
 
 /// Compact pre-computed binary catalog stored in `search_index.bin` via `bincode`
 /// so `utcp list`, `utcp search`, and `utcp schema` execute synchronously in microseconds.
@@ -144,6 +145,11 @@ pub struct SearchWords {
     pub manual: String,
     /// Words of the tool's tags and the manual's hint; sorted, no repeats.
     pub meta: String,
+    /// The words that name the tool's service: the first word of the manual name (its family: `msgraph` of
+    /// `msgraph_mail`) and the capitalised words of the manual's hint (`Outlook`, `OneDrive`, `Azure DevOps`).
+    /// The hint's lowercase words (`messages, folders`) only describe it, and stay in `meta`. Sorted, no repeats.
+    #[serde(default)]
+    pub service: String,
     /// Other forms of the name's words that the tool's manual uses, as `other>name_word` (`repository>repo`);
     /// sorted. Filled by [`link_word_forms`].
     #[serde(default)]
@@ -151,6 +157,10 @@ pub struct SearchWords {
     /// Words of the input argument names (top level, and the fields of a `body` object); sorted, no repeats.
     #[serde(default)]
     pub args: String,
+    /// Words of the description after its first sentence, in order, repeats kept: where [`score`] looks for
+    /// runs of the query's words.
+    #[serde(default)]
+    pub rest: String,
 }
 
 /// The words of a tool's argument names for [`SearchWords::args`]: the top-level input properties and the
@@ -180,12 +190,29 @@ impl SearchWords {
         let meta = format!("{} {hint}", tags.join(" "));
         Self {
             name: distinct(words(tool)),
-            summary: distinct(words(crate::text::first_sentence(description))),
-            description: sorted_set(words(description)),
+            summary: distinct(text_words(crate::text::first_sentence(description))),
+            description: sorted_set(text_words(description)),
             manual: sorted_set(words(manual)),
-            meta: sorted_set(words(&meta)),
+            meta: sorted_set(text_words(&meta)),
+            service: sorted_set(
+                words(manual)
+                    .into_iter()
+                    .take(1)
+                    .chain(
+                        hint.split(|c: char| !c.is_alphanumeric())
+                            .filter(|raw| raw.chars().any(char::is_uppercase))
+                            .flat_map(text_words),
+                    )
+                    .collect(),
+            ),
             name_alt: String::new(),
             args: String::new(),
+            rest: words(
+                description
+                    .get(crate::text::first_sentence(description).len()..)
+                    .unwrap_or(""),
+            )
+            .join(" "),
         }
     }
 }
@@ -241,6 +268,19 @@ fn has(field: &str, word: &str) -> bool {
     each(field).any(|w| w == word)
 }
 
+/// [`has`] for a sorted field ([`SearchWords::description`], `manual`, `meta`, `args`): stops at the first word
+/// that sorts after `word`.
+fn has_sorted(field: &str, word: &str) -> bool {
+    for w in each(field) {
+        match w.cmp(word) {
+            std::cmp::Ordering::Less => {}
+            std::cmp::Ordering::Equal => return true,
+            std::cmp::Ordering::Greater => return false,
+        }
+    }
+    false
+}
+
 /// The lowercased words of `text`: runs of letters and digits of any alphabet, split where a lowercase letter
 /// or digit is followed by an uppercase letter (`getRepo`) and before the last capital of a run followed by a
 /// lowercase letter (`HTTPServer`). Only how text is written decides; there are no word lists, so every
@@ -268,6 +308,19 @@ pub(crate) fn words(text: &str) -> Vec<String> {
     }
     if !word.is_empty() {
         out.push(word);
+    }
+    out
+}
+
+/// [`words`] of prose (descriptions, tags, hints), plus the whole of each word that [`words`] split by its
+/// capitals: "OneDrive" gives `one`, `drive` and `onedrive`, so a query typed in lowercase (`onedrive`,
+/// `sharepoint`) finds the name as the product writes it. Tool names keep [`words`] alone.
+fn text_words(text: &str) -> Vec<String> {
+    let mut out = words(text);
+    for raw in text.split(|c: char| !c.is_alphanumeric()) {
+        if words(raw).len() > 1 {
+            out.push(raw.to_lowercase());
+        }
     }
     out
 }
@@ -629,11 +682,83 @@ fn rank(
             cover_weights(&tool.words, n, counts)
         }
     };
-    let mut scored: Vec<(f64, &IndexedTool, bool)> = tools
+    let nears: Vec<Vec<&str>> = terms.iter().map(|t| near_words(counts, t)).collect();
+    // Each tool's score, and the most its phrase bonus can add (see below).
+    let scored: Vec<(f64, f64, &IndexedTool, bool)> = tools
         .iter()
         .filter_map(|&(tool, staged)| {
-            score(tool, &q_trim, &terms, &weights, &weight, &cover).map(|s| (s, tool, staged))
+            score(tool, &q_trim, &terms, &weights, &nears, &weight, &cover)
+                .map(|(s, most)| (s, most, tool, staged))
         })
+        .collect();
+
+    // A query that names a service (`gmail`, `outlook`, `azure devops`) ranks the tools that mention it first:
+    // each tool keeps the share of its score that the service words it mentions (as a service, or in its name,
+    // first sentence, tags or hint) earn, against the best tool's: half its score, plus half in proportion. A
+    // query word names a service when some manuals have it as a service word and at least half the tools that
+    // have the word at all are theirs: `gmail` and `outlook` do, `pages` (GitHub Pages, but also SharePoint,
+    // OneNote and wiki pages) and `calendar` do not.
+    let service_terms: Vec<(&str, f64)> = terms
+        .iter()
+        .zip(&weights)
+        .filter(|(t, _)| {
+            let own = tools
+                .iter()
+                .filter(|(tool, _)| has_sorted(&tool.words.service, t))
+                .count();
+            let all = counts
+                .binary_search_by(|c| c.word.as_str().cmp(t.as_str()))
+                .map_or(0, |i| counts[i].tools as usize);
+            own > 0 && 2 * own >= all
+        })
+        .map(|(t, w)| (t.as_str(), *w))
+        .collect();
+    let named = |tool: &IndexedTool| -> f64 {
+        let w = &tool.words;
+        service_terms
+            .iter()
+            .filter(|(t, _)| {
+                has_sorted(&w.service, t)
+                    || has(&w.name, t)
+                    || has(&w.summary, t)
+                    || has_sorted(&w.meta, t)
+            })
+            .map(|(_, wt)| wt)
+            .sum()
+    };
+    let best = scored.iter().map(|s| named(s.2)).fold(0.0, f64::max);
+    let factor = |tool: &IndexedTool| {
+        if best > 0.0 {
+            0.5 + 0.5 * named(tool) / best
+        } else {
+            1.0
+        }
+    };
+    // The phrase bonus only adds, and at most what the query words a tool matched could give, so a tool that could
+    // not reach the `limit`-th score with it is not looked at: the same order, without reading every description
+    // on every search.
+    let mut ranked: Vec<(f64, f64, f64, &IndexedTool, bool)> = scored
+        .into_iter()
+        .map(|(s, most, tool, staged)| {
+            let f = if s < 1e9 { factor(tool) } else { 1.0 };
+            (s, most, f, tool, staged)
+        })
+        .collect();
+    let mut low: Vec<f64> = ranked.iter().map(|r| r.0 * r.2).collect();
+    let floor = if low.len() > limit && limit > 0 {
+        let (_, nth, _) = low.select_nth_unstable_by(limit - 1, |a, b| b.total_cmp(a));
+        *nth
+    } else {
+        f64::NEG_INFINITY
+    };
+    for r in &mut ranked {
+        if r.0 < 1e9 && r.1 > 0.0 && (r.0 + r.1) * r.2 >= floor {
+            r.0 += phrase_bonus(r.3, &terms, &weight);
+        }
+    }
+    let mut scored: Vec<(f64, &IndexedTool, bool)> = ranked
+        .into_iter()
+        .map(|(s, _, f, tool, staged)| (s * f, tool, staged))
         .collect();
 
     scored.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| tie_break(a.1, b.1)));
@@ -673,6 +798,83 @@ fn unknown_words(counts: &[WordCount], terms: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// [`scan_field`] for a sorted field: stops after the words that sort at or after `term` and start with it (its
+/// longer near forms), since every later word is neither.
+fn scan_sorted<'a>(field: &'a str, term: &str, near: &[&str]) -> (bool, Option<&'a str>) {
+    let mut found = None;
+    for x in each(field) {
+        if x == term {
+            return (true, None);
+        }
+        if x > term && !x.starts_with(term) {
+            break;
+        }
+        if found.is_none() && !near.is_empty() && near.contains(&x) {
+            found = Some(x);
+        }
+    }
+    (false, found)
+}
+
+/// One pass over a field's words: whether it has `term` itself, else its first word among `near` (the
+/// [`near_words`] of `term`).
+fn scan_field<'a>(field: &'a str, term: &str, near: &[&str]) -> (bool, Option<&'a str>) {
+    let mut found = None;
+    for x in each(field) {
+        if x == term {
+            return (true, None);
+        }
+        if found.is_none() && !near.is_empty() && near.contains(&x) {
+            found = Some(x);
+        }
+    }
+    (false, found)
+}
+
+/// The words of `counts` (every word of the searched tools) that are a [`near_form`] of `term`, looked up once
+/// per search: longer words that start with it, and `term` without its last one or two characters.
+fn near_words<'a>(counts: &'a [WordCount], term: &str) -> Vec<&'a str> {
+    let at = counts.partition_point(|c| c.word.as_str() < term);
+    let mut out: Vec<&str> = counts[at..]
+        .iter()
+        .take_while(|c| c.word.starts_with(term))
+        .map(|c| c.word.as_str())
+        .filter(|w| near_form(term, w))
+        .collect();
+    let mut cut = term;
+    for _ in 0..2 {
+        let Some((i, _)) = cut.char_indices().last() else {
+            break;
+        };
+        cut = &cut[..i];
+        if let Ok(i) = counts.binary_search_by(|c| c.word.as_str().cmp(cut)) {
+            if near_form(term, &counts[i].word) {
+                out.push(counts[i].word.as_str());
+            }
+        }
+    }
+    out
+}
+
+/// `term` and `word` differ only at the end of the longer, by one character when the shorter has 4 characters and
+/// by up to two when it has 5 or more (`emails` and `email`, `files` and `file`, `branches` and `branch`): a near
+/// form that scores a little below the word itself. `repo` and `report` stay different words.
+fn near_form(term: &str, word: &str) -> bool {
+    // Byte checks first (most pairs fail them), characters only for the few that pass.
+    let (short, long) = if term.len() < word.len() {
+        (term, word)
+    } else {
+        (word, term)
+    };
+    let gap = long.len() - short.len();
+    if gap == 0 || gap > 8 || short.len() < 4 || !long.as_bytes().starts_with(short.as_bytes()) {
+        return false;
+    }
+    let extra = long[short.len()..].chars().count();
+    let size = short.chars().count();
+    size >= 4 && (extra == 1 || (extra == 2 && size >= 5))
+}
+
 /// Order of tools with equal scores: tools that only read first, then the shorter qualified name, then the name.
 fn tie_break(a: &IndexedTool, b: &IndexedTool) -> std::cmp::Ordering {
     b.read_only
@@ -708,63 +910,90 @@ fn word_weight(n: usize, counts: &[WordCount], word: &str) -> f64 {
 ///
 /// An exact tool or qualified name wins outright. Otherwise each term scores where it matches best: a word of
 /// the manual name 8 (10 when the tool name has it too), of the tool name 10, another form of a tool-name word
-/// that the manual uses 9 ([`link_word_forms`]: `repository` for `get_repo`), of the first sentence 6, of the
-/// tags or hint 3, of the rest of the description 1, the start of a name or first-sentence word (terms of 4+
-/// characters) 2, so `invoice` finds `invoices`, or an argument name 1 (`reviewer` finds the tool with a
-/// `searchCriteria.reviewerId` filter). Words otherwise match whole: `id` never matches `validate`, `port` never
-/// matches `report`. Each term's points are multiplied by its weight ([`term_weights`]: rare words count more).
+/// that the manual uses 9 ([`link_word_forms`]: `repository` for `get_repo`), a near form of a tool-name word 8
+/// ([`near_form`]: `emails` for `email`, `file` for `files`), of the first sentence 6 (a near form 5), of the tags
+/// or hint 3 (a near form 2.5), of the rest of the description 1, the start of a name or first-sentence word
+/// (terms of 4+ characters) 2, so `invoice` finds `invoices`, or an argument name 1 (`reviewer` finds the tool
+/// with a `searchCriteria.reviewerId` filter). A near form weighs as the word it matched, never more than the
+/// term. Words otherwise match whole: `id` never matches `validate`, `port` never matches `report`. Each term's
+/// points are multiplied by its weight ([`term_weights`]: rare words count more).
 /// The total is scaled by the share of terms that matched, then precision is added: up to 6 for how much of the
 /// tool name the query covers and up to 4 for the first sentence (each word once, weighed by its rarity, so a
 /// tool loses little for common words the query leaves out; another form counts), and 8 more when the query's
 /// words are exactly the first sentence's words (order and repeats ignored), so `get a repository`
 /// finds the tool whose first sentence is "Get a repository." before tools that merely have `repository` in
-/// their names. Callers break ties by the shorter qualified name.
+/// their names. [`rank`] then adds [`phrase_bonus`] and weighs by the services the query names. Callers break
+/// ties by the shorter qualified name.
 fn score(
     tool: &IndexedTool,
     query: &str,
     terms: &[String],
     weights: &[f64],
+    nears: &[Vec<&str>],
     weight: &dyn Fn(&str) -> f64,
     cover: &dyn Fn(&IndexedTool) -> [f64; 2],
-) -> Option<f64> {
+) -> Option<(f64, f64)> {
     if tool.qualified_name.eq_ignore_ascii_case(query) || tool.tool_name.eq_ignore_ascii_case(query)
     {
-        return Some(1e9);
+        return Some((1e9, 0.0));
     }
+    let weight_of = weight;
     let w = &tool.words;
     let mut total = 0.0;
     let mut matched = 0usize;
-    for (term, weight) in terms.iter().zip(weights) {
+    // The summed weights of the terms this tool has anywhere: a phrase can only be made of them.
+    let mut matched_weight = 0.0;
+    for ((term, weight), near) in terms.iter().zip(weights).zip(nears) {
         let term = term.as_str();
-        let points = if has(&w.manual, term) {
-            if has(&w.name, term) {
-                10.0
-            } else {
-                8.0
-            }
-        } else if has(&w.name, term) {
-            10.0
-        } else if alt_forms(&w.name_alt).any(|(alt, _)| alt == term) {
-            9.0
-        } else if has(&w.summary, term) {
-            6.0
-        } else if has(&w.meta, term) {
-            3.0
-        } else if has(&w.description, term) {
-            1.0
-        } else if term.chars().count() >= 4
-            && each(&w.name)
-                .chain(each(&w.summary))
-                .any(|x| x.starts_with(term))
-        {
-            2.0
-        } else if has(&w.args, term) {
-            1.0
+        // A near form weighs as the word it matched: `projects` is rarer than `project`, but a tool with
+        // `project` should not gain from that. One pass per field finds the word itself or a near form.
+        let scan = |field| scan_field(field, term, near);
+        let near_of = |x: Option<&str>, points: f64| x.map(|x| (points, weight_of(x).min(*weight)));
+        let found = if has_sorted(&w.manual, term) {
+            Some((if has(&w.name, term) { 10.0 } else { 8.0 }, *weight))
         } else {
+            let (in_name, name_near) = scan(&w.name);
+            if in_name {
+                Some((10.0, *weight))
+            } else if alt_forms(&w.name_alt).any(|(alt, _)| alt == term) {
+                Some((9.0, *weight))
+            } else if name_near.is_some() {
+                near_of(name_near, 8.0)
+            } else {
+                let (in_summary, summary_near) = scan(&w.summary);
+                if in_summary {
+                    Some((6.0, *weight))
+                } else if summary_near.is_some() {
+                    near_of(summary_near, 5.0)
+                } else {
+                    let (in_meta, meta_near) = scan_sorted(&w.meta, term, near);
+                    if in_meta {
+                        Some((3.0, *weight))
+                    } else if meta_near.is_some() {
+                        near_of(meta_near, 2.5)
+                    } else if has_sorted(&w.description, term) {
+                        Some((1.0, *weight))
+                    } else if term.chars().count() >= 4
+                        && each(&w.name)
+                            .chain(each(&w.summary))
+                            .any(|x| x.starts_with(term))
+                    {
+                        Some((2.0, *weight))
+                    } else if has_sorted(&w.args, term) {
+                        Some((1.0, *weight))
+                    } else {
+                        None
+                    }
+                }
+            }
+        };
+        let term_weight = *weight;
+        let Some((points, weight)) = found else {
             continue;
         };
         total += points * weight;
         matched += 1;
+        matched_weight += term_weight;
     }
     if matched == 0 {
         return None;
@@ -792,7 +1021,43 @@ fn score(
     if summary_is_query {
         total += 8.0;
     }
-    Some(total)
+    // The most [`phrase_bonus`] can add for this tool.
+    let most_phrase = if matched >= 2 {
+        2.0 * matched_weight
+    } else {
+        0.0
+    };
+    Some((total, most_phrase))
+}
+
+/// Points for a run of 2+ query words, in the query's order, after the description's first sentence: the plain
+/// sentence a manual adds with the words people use ("who am I, the current user, me") then counts for more than
+/// its single words. Runs in the first sentence are left out: "pull requests" or "calendar events" are in many.
+/// 2 points per weighed word of the longest-weighing run, so never more than twice the summed weights of the query
+/// words the tool has.
+fn phrase_bonus(tool: &IndexedTool, terms: &[String], weight: &dyn Fn(&str) -> f64) -> f64 {
+    let w = &tool.words;
+    if terms.len() < 2 || w.rest.is_empty() {
+        return 0.0;
+    }
+    let text: Vec<&str> = each(&w.rest).collect();
+    let mut best = 0.0f64;
+    for start in 0..terms.len() - 1 {
+        for i in 0..text.len() {
+            let mut run = 0usize;
+            while start + run < terms.len()
+                && i + run < text.len()
+                && text[i + run] == terms[start + run]
+            {
+                run += 1;
+            }
+            if run >= 2 {
+                let wsum: f64 = terms[start..start + run].iter().map(|t| weight(t)).sum();
+                best = best.max(wsum);
+            }
+        }
+    }
+    2.0 * best
 }
 
 #[cfg(test)]
@@ -1019,6 +1284,135 @@ mod tests {
         assert_eq!(names(&idx, "target"), ["store.create_report"]);
         assert_eq!(names(&idx, "get"), ["store.get_repo"]);
         assert!(names(&idx, "zzz nothing").is_empty());
+    }
+
+    /// Sorted fields are scanned only up to where the word would be, and still find it and its near forms on
+    /// either side (`email` before `emails`, `files` after `file`).
+    #[test]
+    fn sorted_fields_stop_early_and_miss_nothing() {
+        let field = sorted_set(
+            ["zeta", "email", "alpha", "files", "inbox", "filesystem"]
+                .map(String::from)
+                .to_vec(),
+        );
+        assert!(has_sorted(&field, "alpha"));
+        assert!(has_sorted(&field, "zeta"));
+        assert!(!has_sorted(&field, "beta"));
+        assert!(!has_sorted(&field, "zz"));
+        assert_eq!(
+            scan_sorted(&field, "emails", &["email"]),
+            (false, Some("email"))
+        );
+        assert_eq!(
+            scan_sorted(&field, "file", &["files"]),
+            (false, Some("files"))
+        );
+        assert_eq!(scan_sorted(&field, "inbox", &[]), (true, None));
+        assert_eq!(scan_sorted(&field, "mail", &["mails"]), (false, None));
+    }
+
+    /// A query word and a tool word that differ only at the end, by one letter (two for words of 5+ letters),
+    /// match a little below the word itself, both ways: `emails` finds `email`, `file` finds `files`, `branches`
+    /// finds `branch`. `report` never finds `repo`, and the word itself still ranks first.
+    #[test]
+    fn near_forms_match_both_ways_below_the_word_itself() {
+        assert!(near_form("emails", "email"));
+        assert!(near_form("file", "files"));
+        assert!(near_form("branches", "branch"));
+        assert!(!near_form("report", "repo"));
+        assert!(!near_form("ids", "id"));
+        assert!(!near_form("email", "email"));
+        let idx = index_of(vec![
+            sample_tool("mail", "list_email", "List email in the inbox."),
+            sample_tool("other", "list_users", "List users."),
+        ]);
+        assert_eq!(names(&idx, "emails"), ["mail.list_email"]);
+        let idx = index_of(vec![
+            sample_tool("a", "list_files", "List files."),
+            sample_tool("b", "get_file", "Get a file."),
+        ]);
+        assert_eq!(names(&idx, "file"), ["b.get_file", "a.list_files"]);
+    }
+
+    /// Prose keeps a word written with inner capitals whole too: "OneDrive" gives `one`, `drive` and
+    /// `onedrive`, so the query `onedrive` finds it. Tool names split as before.
+    #[test]
+    fn a_product_written_with_capitals_is_found_as_one_word() {
+        let idx = index_of(vec![
+            sample_tool("files", "search_drive", "Search a OneDrive folder."),
+            sample_tool("other", "get_drive", "Get a drive."),
+        ]);
+        assert_eq!(names(&idx, "onedrive"), ["files.search_drive"]);
+    }
+
+    /// A query that names a service (a capitalised word of a manual's hint, or the first word of its name) ranks
+    /// the tools that mention it first, even when another manual's tool matches the rest of the query better.
+    #[test]
+    fn naming_a_service_ranks_its_tools_first() {
+        let idx = index_of(vec![
+            tagged_tool(
+                "work_mail",
+                "list_messages",
+                "List messages in a mailbox.",
+                &[],
+                "Outlook mail",
+            ),
+            tagged_tool(
+                "home_mail",
+                "list_threads",
+                "List email threads.",
+                &[],
+                "Gmail: mail, threads",
+            ),
+        ]);
+        assert_eq!(names(&idx, "list messages")[0], "work_mail.list_messages");
+        assert_eq!(
+            names(&idx, "gmail list messages")[0],
+            "home_mail.list_threads"
+        );
+    }
+
+    /// A capitalised hint word names a service only when at least half the tools that have the word are that
+    /// service's: GitHub's "Pages" does not, where wiki and site tools have pages too.
+    #[test]
+    fn a_word_many_services_share_names_none_of_them() {
+        let idx = index_of(vec![
+            tagged_tool(
+                "gh",
+                "get_site",
+                "Get a site.",
+                &[],
+                "GitHub Actions, Pages",
+            ),
+            sample_tool("wiki", "list_pages", "List wiki pages."),
+            sample_tool("wiki", "get_page_text", "Get the text of wiki pages."),
+            sample_tool("sites", "list_site_pages", "List the pages of a site."),
+        ]);
+        assert_eq!(names(&idx, "list pages")[0], "wiki.list_pages");
+    }
+
+    /// The plain sentence a manual adds after the first one, in the words people use ("who am I, the current
+    /// user, me"), counts when the query has those words in that order, above one of them in another tool's
+    /// first sentence; and the result does not depend on how many results are asked for.
+    #[test]
+    fn words_people_use_count_in_their_order() {
+        let idx = index_of(vec![
+            sample_tool(
+                "org",
+                "get_engaged_users",
+                "Get users who reacted to a comment.",
+            ),
+            sample_tool(
+                "org",
+                "get_connection_data",
+                "Get the authenticated user. Who am I, the current user, me.",
+            ),
+        ]);
+        assert_eq!(names(&idx, "who am i")[0], "org.get_connection_data");
+        assert_eq!(
+            idx.search("who am i", 1, false)[0].name,
+            "org.get_connection_data"
+        );
     }
 
     /// Names split where they are written apart: `_`, `-`, camelCase (`getRepo`, `HTTPServer`, `v2Items`),

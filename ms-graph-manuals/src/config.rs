@@ -180,6 +180,70 @@ const P_PREFER_TZ: ExtraParam = ExtraParam {
     description: "Optional Graph preference header, e.g. outlook.timezone=\"UTC\" or outlook.body-content-type=\"text\".",
 };
 
+/// The words people use for a tool that its summary lacks, as a plain sentence added after the summary
+/// (utcp's operating guide, "Describing Tools So Agents Find Them"): agents type "read my email" or "who am I",
+/// while Graph says "messages in the signed-in user's mailbox". `(manual, tool, sentence)`.
+pub const PEOPLE_WORDS: &[(&str, &str, &str)] = &[
+    (
+        "msgraph_mail",
+        "list_messages",
+        "Read my email: the newest messages in my inbox, unread mail, or emails from a sender.",
+    ),
+    ("msgraph_mail", "get_message", "Open and read one email."),
+    (
+        "msgraph_calendar",
+        "list_calendar_view",
+        "What is on my calendar today, this week or on a given day: my upcoming meetings and appointments.",
+    ),
+    (
+        "msgraph_calendar",
+        "create_event",
+        "Schedule a meeting, book time, or invite people to a meeting.",
+    ),
+    (
+        "msgraph_users",
+        "get_me",
+        "Who am I: the current user, me, my work account and profile.",
+    ),
+    (
+        "msgraph_users",
+        "list_users",
+        "Find a person, a colleague's email address, or someone in the company directory.",
+    ),
+    (
+        "msgraph_files",
+        "search_drive",
+        "Find a file in my OneDrive or a SharePoint library by its name or the words in it.",
+    ),
+    (
+        "msgraph_files",
+        "create_sharing_link",
+        "Send the link to the people to share it with.",
+    ),
+    (
+        "msgraph_files",
+        "list_my_root_children",
+        "My OneDrive files: what is in my OneDrive.",
+    ),
+    (
+        "msgraph_tasks",
+        "list_todo_tasks",
+        "My to-do list: the tasks and reminders I still have to do.",
+    ),
+    (
+        "msgraph_tasks",
+        "create_todo_task",
+        "Add a to-do, a task or a reminder to my task list.",
+    ),
+    ("msgraph_teams", "list_chats", "My Teams chats and conversations."),
+    ("msgraph_teams", "send_chat_message", "Message someone in Teams."),
+    (
+        "msgraph_presence",
+        "get_user_presence",
+        "Whether someone is available, busy or away right now.",
+    ),
+];
+
 #[allow(clippy::too_many_arguments)]
 fn oa(
     manual: &'static str,
@@ -227,7 +291,7 @@ impl Config {
             ManualConf {
                 name: "msgraph_search",
                 title: "Microsoft Search across Microsoft 365",
-                hint: "Microsoft 365 search across files, mail, sites, events",
+                hint: "Search OneDrive, SharePoint, Outlook mail, Teams, events",
             },
             ManualConf {
                 name: "msgraph_sites",
@@ -247,7 +311,7 @@ impl Config {
             ManualConf {
                 name: "msgraph_mail",
                 title: "Outlook mail messages, folders, and attachments",
-                hint: "Outlook mail: messages, folders, attachments, send",
+                hint: "Outlook email: messages, inbox, folders, attachments, send",
             },
             ManualConf {
                 name: "msgraph_calendar",
@@ -542,7 +606,7 @@ impl Config {
                 "create_sharing_link",
                 "POST",
                 "/drives/{drive-id}/items/{driveItem-id}/createLink",
-                "Create an organization or view/edit sharing link for a OneDrive or SharePoint item.",
+                "Share a OneDrive or SharePoint file or folder: create an organization or view/edit sharing link for it.",
                 &["Files.ReadWrite.All", "Sites.ReadWrite.All"],
                 &["onedrive", "sharepoint", "share", "link"],
             ),
@@ -1124,7 +1188,7 @@ impl Config {
         tools.extend([
             oa(
                 "msgraph_onenote",
-                "list_my_notebooks",
+                "list_notebooks",
                 "GET",
                 "/me/onenote/notebooks",
                 "List the signed-in user's personal OneNote notebooks.",
@@ -1133,7 +1197,7 @@ impl Config {
             ),
             oa(
                 "msgraph_onenote",
-                "create_my_notebook",
+                "create_notebook",
                 "POST",
                 "/me/onenote/notebooks",
                 "Create a new OneNote notebook in the signed-in user's OneDrive.",
@@ -1142,7 +1206,7 @@ impl Config {
             ),
             oa(
                 "msgraph_onenote",
-                "get_my_notebook",
+                "get_notebook",
                 "GET",
                 "/me/onenote/notebooks/{notebook-id}",
                 "Get metadata for a OneNote notebook by ID.",
@@ -1151,7 +1215,7 @@ impl Config {
             ),
             oa(
                 "msgraph_onenote",
-                "list_my_notebook_sections",
+                "list_notebook_sections",
                 "GET",
                 "/me/onenote/notebooks/{notebook-id}/sections",
                 "List sections inside a OneNote notebook.",
@@ -1160,7 +1224,7 @@ impl Config {
             ),
             oa(
                 "msgraph_onenote",
-                "create_my_notebook_section",
+                "create_notebook_section",
                 "POST",
                 "/me/onenote/notebooks/{notebook-id}/sections",
                 "Create a new section inside a OneNote notebook.",
@@ -1169,7 +1233,7 @@ impl Config {
             ),
             oa(
                 "msgraph_onenote",
-                "list_my_section_groups",
+                "list_section_groups",
                 "GET",
                 "/me/onenote/notebooks/{notebook-id}/sectionGroups",
                 "List section groups inside a OneNote notebook.",
@@ -1178,7 +1242,7 @@ impl Config {
             ),
             oa(
                 "msgraph_onenote",
-                "list_my_sections",
+                "list_sections",
                 "GET",
                 "/me/onenote/sections",
                 "List all OneNote sections across the signed-in user's notebooks.",
@@ -1187,7 +1251,7 @@ impl Config {
             ),
             oa(
                 "msgraph_onenote",
-                "list_my_section_pages",
+                "list_section_pages",
                 "GET",
                 "/me/onenote/sections/{onenoteSection-id}/pages",
                 "List OneNote pages inside a section.",
@@ -1213,7 +1277,7 @@ impl Config {
                 ],
                 ..oa(
                     "msgraph_onenote",
-                    "create_my_page",
+                    "create_page",
                     "POST",
                     "/me/onenote/sections/{onenoteSection-id}/pages",
                     "Create a new OneNote page in a section from an HTML document string.",
@@ -1223,16 +1287,16 @@ impl Config {
             },
             oa(
                 "msgraph_onenote",
-                "list_my_pages",
+                "list_pages",
                 "GET",
                 "/me/onenote/pages",
-                "List recent OneNote pages across the signed-in user's notebooks (fails with OneNote error 20266 if the account has >20 sections; call list_my_section_pages per section instead).",
+                "List recent OneNote pages across the signed-in user's notebooks (fails with OneNote error 20266 if the account has >20 sections; call list_section_pages per section instead).",
                 &["Notes.Read", "Notes.Read.All"],
                 &["onenote", "pages"],
             ),
             oa(
                 "msgraph_onenote",
-                "get_my_page",
+                "get_page",
                 "GET",
                 "/me/onenote/pages/{onenotePage-id}",
                 "Get metadata (title, links, created/modified timestamps) for a OneNote page.",
@@ -1243,7 +1307,7 @@ impl Config {
                 answer_format: AnswerFormat::Text,
                 ..oa(
                     "msgraph_onenote",
-                    "get_my_page_content",
+                    "get_page_content",
                     "GET",
                     "/me/onenote/pages/{onenotePage-id}/content",
                     "Read the HTML body content of a OneNote page.",
@@ -1253,7 +1317,7 @@ impl Config {
             },
             ToolSpec {
                 manual: "msgraph_onenote",
-                name: "update_my_page_content",
+                name: "update_page_content",
                 method: "PATCH",
                 source: ToolSource::Overlay {
                     url_path: "/me/onenote/pages/{onenotePage-id}/content",
@@ -1287,7 +1351,7 @@ impl Config {
             },
             oa(
                 "msgraph_onenote",
-                "delete_my_page",
+                "delete_page",
                 "DELETE",
                 "/me/onenote/pages/{onenotePage-id}",
                 "Delete a OneNote page.",
@@ -1436,7 +1500,7 @@ impl Config {
                     "list_messages",
                     "GET",
                     "/me/messages",
-                    "List or filter messages across the signed-in user's Outlook mailbox ($filter, $search, $select, $top).",
+                    "List or filter email messages across the signed-in user's Outlook mailbox ($filter, $search, $select, $top).",
                     &["Mail.Read", "Mail.ReadWrite"],
                     &["outlook", "mail", "email", "messages"],
                 )
@@ -1814,7 +1878,7 @@ impl Config {
                 "create_event",
                 "POST",
                 "/me/events",
-                "Create a new calendar event or Teams meeting on the signed-in user's default calendar.",
+                "Create a new calendar event or Teams meeting on the signed-in user's default calendar; its attendees get a meeting invitation.",
                 &["Calendars.ReadWrite"],
                 &["outlook", "calendar", "events", "meetings"],
             ),
@@ -2934,9 +2998,9 @@ impl Config {
             ("msgraph_excel", "delete_table"),
             ("msgraph_excel", "add_table_rows"),
             ("msgraph_excel", "delete_table_row"),
-            ("msgraph_onenote", "create_my_page"),
-            ("msgraph_onenote", "update_my_page_content"),
-            ("msgraph_onenote", "delete_my_page"),
+            ("msgraph_onenote", "create_page"),
+            ("msgraph_onenote", "update_page_content"),
+            ("msgraph_onenote", "delete_page"),
             ("msgraph_onenote", "create_site_page"),
             ("msgraph_onenote", "update_site_page_content"),
             ("msgraph_onenote", "delete_site_page"),

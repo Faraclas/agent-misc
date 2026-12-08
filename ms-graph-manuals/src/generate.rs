@@ -588,6 +588,13 @@ fn build_tool(doc: &Value, spec: &ToolSpec) -> Result<Value> {
         desc.push(' ');
     }
     desc.push_str(spec.summary);
+    if let Some((_, _, words)) = crate::config::PEOPLE_WORDS
+        .iter()
+        .find(|(m, t, _)| *m == spec.manual && *t == spec.name)
+    {
+        desc.push(' ');
+        desc.push_str(words);
+    }
     if spec.method == "DELETE" {
         desc.push(' ');
         desc.push_str(DELETE_NOTE);

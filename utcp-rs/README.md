@@ -68,9 +68,11 @@ A fast, cross-platform (Linux & Windows), Zero-MCP **Universal Tool Calling Prot
 - **Clear Rate-Limit Errors:** A `429` (or GitHub's `403` with no requests left) becomes `rate limited by
   api.github.com (HTTP 403): retry after 1233 s (...)`, so agents wait instead of retrying into the same limit.
 - **Search Ranking Measured on Independent Queries:** whole words, field weights, word forms each manual's own text
-  links, rare words counting more than common ones (counted over the manuals, no word lists), and argument names.
-  On queries written by models that never saw a tool name it finds the right tool first for 59 to 69% and in the
-  top 5 for 85 to 90% (0.2.8: 50 to 61% and 75 to 86%). A query word no tool has gets a note, so an agent knows the
+  links, near forms (`emails` finds `email`), rare words counting more than common ones (counted over the manuals, no
+  word lists), argument names, the words people use in order, and the services a query names (`gmail`, `outlook`).
+  On queries written by models that never saw a tool name, across 43 manuals (Azure DevOps, GitHub, Microsoft 365,
+  Google, Azure, Power BI), it finds the right tool first for 58 to 77% and in the top 5 for 83 to 98% (0.4.1 on the
+  Microsoft 365 and Google queries: 62% and 87%). A query word no tool has gets a note, so an agent knows the
   results match only its other words.
 - **Usage Data:** `utcp log stats` shows how agents use utcp: searches followed by a call, words searched that no tool
   has, calls made without reading the schema, first-try success and the tools that fail most.

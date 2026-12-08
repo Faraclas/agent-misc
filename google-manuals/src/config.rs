@@ -245,6 +245,21 @@ pub const SUMMARIES: &[(&str, &str)] = &[
         "google_people.search_contacts",
         "Finds a contact (a person in your Google contacts) by name, email address or phone number.",
     ),
+    // Google's "create or upload a File" hides that this is how a new Doc, Sheet, Slides deck or folder is made
+    // (google_docs has no create tool).
+    (
+        "google_drive.create_file",
+        "Creates a new Google Doc, Sheet, Slides presentation or folder in Drive, or uploads a file.",
+    ),
+    (
+        "google_drive.search_files",
+        "Finds files in Google Drive (documents, spreadsheets, presentations, PDFs, folders) by name, content, \
+         owner, date or sharing.",
+    ),
+    (
+        "google_gmail.search_threads",
+        "Finds emails in Gmail: from a sender, about a subject, unread, or within dates.",
+    ),
 ];
 
 /// What the live tests found that the tools' own descriptions don't say, appended to those descriptions.

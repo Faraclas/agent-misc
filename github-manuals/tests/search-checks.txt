@@ -1,7 +1,7 @@
 # Either family counts: a tool of a manual that is not registered is ignored, and a case with none registered is skipped.
-who am i -> github_users.get_authenticated_user | azdo_core.get_connection_data
-current user -> github_users.get_authenticated_user | azdo_core.get_connection_data
-me -> github_users.get_authenticated_user | azdo_core.get_connection_data
+who am i -> github_users.get_authenticated_user | azdo_core.get_connection_data | msgraph_users.get_me | google_people.get_user_profile
+current user -> github_users.get_authenticated_user | azdo_core.get_connection_data | msgraph_users.get_me | google_people.get_user_profile
+me -> github_users.get_authenticated_user | azdo_core.get_connection_data | msgraph_users.get_me | google_people.get_user_profile
 repository -> github_repos.get_repo | azdo_git.get_repository
 repository details -> github_repos.get_repo | azdo_git.get_repository
 get commit -> github_repos.get_commit | azdo_git.get_commit

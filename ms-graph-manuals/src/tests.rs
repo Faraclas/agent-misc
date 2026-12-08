@@ -193,7 +193,7 @@ fn mini_config(read_only: bool) -> Config {
             },
             ToolSpec {
                 manual: "msgraph_onenote",
-                name: "create_my_page",
+                name: "create_page",
                 method: "POST",
                 source: ToolSource::OpenApi {
                     path: "/me/onenote/sections/{onenoteSection-id}/pages",

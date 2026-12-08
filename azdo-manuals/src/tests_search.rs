@@ -40,19 +40,15 @@ fn built_in_cases_parse() {
             query: "who am i".into(),
             tools: names(&[
                 "azdo_core.get_connection_data",
-                "github_users.get_authenticated_user"
+                "github_users.get_authenticated_user",
+                "msgraph_users.get_me",
+                "google_people.get_user_profile"
             ]),
             known_miss: None,
         }
     );
-    let known: Vec<&Case> = cases.iter().filter(|c| c.known_miss.is_some()).collect();
-    let known_queries: Vec<&str> = known.iter().map(|c| c.query.as_str()).collect();
-    assert_eq!(known_queries, ["list projects"]);
-    assert_eq!(known[0].tools, names(&["azdo_core.get_projects"]));
-    assert_eq!(
-        known[0].known_miss.as_deref(),
-        Some("Azure DevOps calls it \"Get all projects\", and search has no synonyms")
-    );
+    // "list projects" was a known miss until utcp 0.4.2's ranking found it.
+    assert!(cases.iter().all(|c| c.known_miss.is_none()));
     // The file is public: it names tools only, never an organization.
     assert!(!DEFAULT_CASES.contains("dev.azure.com"));
 }

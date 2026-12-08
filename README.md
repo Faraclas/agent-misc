@@ -19,8 +19,8 @@ A fast, cross-platform (Linux & Windows), direct **Universal Tool Calling Protoc
 - **Dual-Mode Execution (Standalone Direct + Optional Local Daemon):** Runs standalone out of the box from a
   `bincode` index, or connects to a single per-user `utcp daemon` over a `0600` Unix socket / Windows Named Pipe for
   in-memory catalogs, warm `rustls` HTTP/2 connection pools, live `reload-env` sync (the daemon keeps only the env
-  vars registered manuals use), and contention-free opt-in activity logging. A whole `utcp search` over 1,973 tools
-  takes about 12 ms standalone and 7 ms through the daemon (Linux, measured 2026-12-01).
+  vars registered manuals use), and contention-free opt-in activity logging. A whole `utcp search` over 2,366 tools
+  takes about 10 ms standalone and 6 to 7 ms through the daemon (Linux, measured 2026-12-08).
 - **Secrets Stay Where You Keep Them:** manuals store `${VAR}` placeholders only; an optional secrets command prints
   the values from a shell file, `pass` or a keyring, so the daemon has them at login without copying them anywhere.
   For OAuth APIs (Microsoft Graph, Google, Azure DevOps), `utcp auth login` signs in once and calls get refreshed

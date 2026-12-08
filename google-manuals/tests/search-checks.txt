@@ -1,8 +1,9 @@
 # Search cases for google-manuals: `<query> -> <manual>.<tool> | <manual>.<tool> [known miss: <reason>]`.
-# A tool of a manual that is not registered is ignored, and a case with none registered is skipped.
+# A tool of a manual that is not registered is ignored, and a case with none registered is skipped. A query that
+# names no product also accepts the Microsoft 365 tool (ms-graph-manuals) that does the same, when both are loaded.
 
 # Gmail
-search my email -> google_gmail.search_threads
+search my email -> google_gmail.search_threads | msgraph_mail.list_messages
 find emails from someone -> google_gmail.search_threads
 read an email thread -> google_gmail.get_thread
 send an email -> google_gmail.send_message
@@ -11,7 +12,7 @@ forward an email -> google_gmail.forward
 draft an email -> google_gmail.create_draft
 my email drafts -> google_gmail.list_drafts
 gmail labels -> google_gmail.list_labels
-label an email -> google_gmail.label_message | google_gmail.label_thread
+label an email -> google_gmail.label_message | google_gmail.label_thread | google_gmail.update_message_labels
 create a gmail filter -> google_gmail.create_filter
 move email to trash -> google_gmail.trash_message | google_gmail.trash_thread
 
@@ -37,7 +38,7 @@ my calendar events -> google_calendar.list_events | google_calendar.search_event
 create a calendar event -> google_calendar.create_event
 schedule a meeting -> google_calendar.create_event | google_calendar.suggest_time
 find a free time slot -> google_calendar.suggest_time
-accept a meeting invitation -> google_calendar.respond_to_event
+accept a meeting invitation -> google_calendar.respond_to_event | msgraph_calendar.accept_event
 my calendars -> google_calendar.list_calendars
 
 # Chat
@@ -46,7 +47,7 @@ send a chat message -> google_chat.send_message
 find a chat space -> google_chat.search_conversations
 
 # Tasks
-my tasks -> google_tasks.list_tasks | google_tasks.list_task_lists
+my tasks -> google_tasks.list_tasks | google_tasks.list_task_lists | msgraph_tasks.list_todo_tasks | msgraph_tasks.list_my_planner_tasks
 add a task -> google_tasks.create_task
 complete a task -> google_tasks.complete_task
 

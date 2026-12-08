@@ -177,7 +177,9 @@ fn the_search_cases_name_real_tools() {
     let cases = search_test::parse_cases(search_test::CASES).unwrap();
     assert!(cases.len() >= 30);
     for case in &cases {
-        for t in &case.tools {
+        // Other families' tools (a query that names no product also accepts Microsoft 365's) are checked by
+        // search-test against what is registered, not here.
+        for t in case.tools.iter().filter(|t| t.starts_with("google_")) {
             let (manual, tool) = t.split_once('.').unwrap();
             let p = PRODUCTS.iter().find(|p| p.manual == manual).unwrap();
             assert!(

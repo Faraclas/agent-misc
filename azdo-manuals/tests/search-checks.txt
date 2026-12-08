@@ -1,7 +1,7 @@
 # Either family counts: a tool of a manual that is not registered is ignored, and a case with none registered is skipped.
-who am i -> azdo_core.get_connection_data | github_users.get_authenticated_user
-current user -> azdo_core.get_connection_data | github_users.get_authenticated_user
-me -> azdo_core.get_connection_data | github_users.get_authenticated_user
+who am i -> azdo_core.get_connection_data | github_users.get_authenticated_user | msgraph_users.get_me | google_people.get_user_profile
+current user -> azdo_core.get_connection_data | github_users.get_authenticated_user | msgraph_users.get_me | google_people.get_user_profile
+me -> azdo_core.get_connection_data | github_users.get_authenticated_user | msgraph_users.get_me | google_people.get_user_profile
 repository -> azdo_git.get_repository | github_repos.get_repo
 repository details -> azdo_git.get_repository | github_repos.get_repo
 get commit -> azdo_git.get_commit | github_repos.get_commit
@@ -12,7 +12,7 @@ create release -> azdo_pipelines.create_release | github_repos.create_release
 work item -> azdo_work.get_work_item
 list builds -> azdo_pipelines.get_builds
 my profile -> azdo_core.get_profile
-list projects -> azdo_core.get_projects [known miss: Azure DevOps calls it "Get all projects", and search has no synonyms]
+list projects -> azdo_core.get_projects
 query work items wiql -> azdo_work.query_by_wiql
 work item comments -> azdo_work.get_comments
 pipeline runs -> azdo_pipelines.list_runs | azdo_analytics.query_pipeline_runs

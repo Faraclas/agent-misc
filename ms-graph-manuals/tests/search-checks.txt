@@ -17,9 +17,9 @@ read excel worksheet cell range formulas -> msgraph_excel.get_range | msgraph_ex
 write values to excel cell range -> msgraph_excel.update_range
 append rows to excel table -> msgraph_excel.add_table_rows
 
-list onenote notebooks -> msgraph_onenote.list_my_notebooks | msgraph_onenote.list_site_notebooks
-read onenote page html content -> msgraph_onenote.get_my_page_content | msgraph_onenote.get_site_page_content
-create new onenote page html -> msgraph_onenote.create_my_page | msgraph_onenote.create_site_page
+list onenote notebooks -> msgraph_onenote.list_notebooks | msgraph_onenote.list_site_notebooks
+read onenote page html content -> msgraph_onenote.get_page_content | msgraph_onenote.get_site_page_content
+create new onenote page html -> msgraph_onenote.create_page | msgraph_onenote.create_site_page
 
 send outlook email message -> msgraph_mail.send_mail
 reply to outlook email -> msgraph_mail.reply_message | msgraph_mail.create_reply_draft

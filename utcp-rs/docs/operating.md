@@ -175,12 +175,19 @@ agent loads, so agents know what an unclear name such as `context7` is for.
   ```
 
 - **Check the result:** `utcp list <name>`, then `utcp search "<keywords>"`. Search matches whole words, as written
-  (`get_repo`, `getRepo` and `get-repo` are all `get repo`), with no word lists. A manual's own text links short and
+  (`get_repo`, `getRepo` and `get-repo` are all `get repo`; in descriptions, tags and hints a word written with inner
+  capitals also counts whole, so `onedrive` finds "OneDrive"), with no word lists. A word that differs only in its
+  last letter (two for words of five or more letters) counts a little less than the word itself, both ways:
+  `emails` finds `email`, `file` finds `files`, but `report` never finds `repo`. A manual's own text links short and
   long forms: when `get_repo` says "Get a repository.", `repository` finds that manual's `repo` tools. Rare words count
   more than common ones (counted over all the manuals, so "a", "in" or "project" weigh little), argument names are
   searched too, and a query word no tool has gets a note: `no tool mentions "slack"`. It ranks a tool
-  higher the more of its name and first sentence the query covers, and on equal scores puts tools that only read
-  first (HTTP `GET` or `HEAD`, or MCP tools whose server marks them `readOnlyHint`). Each row names the arguments
+  higher the more of its name and first sentence the query covers, and higher when the description, after its first
+  sentence, has two or more of the query's words in the query's order. A query that names a service ranks the tools
+  that mention it first: a word some manuals' hints write with a capital (`Outlook`, `Gmail`, `Azure DevOps`) or the
+  first word of a manual's name (`github`), when at least half the tools that have the word are those manuals'. On
+  equal scores it puts tools that only read first (HTTP `GET` or `HEAD`, or MCP tools whose server marks them
+  `readOnlyHint`). Each row names the arguments
   `call` refuses to send without, after the tool's name, with a type when it is not a string:
   `* azdo_pipelines.get_build(project, buildId: integer)  Gets a build`, `get_projects()` for none, and
   `+N more` after four (`--json` lists them all as `required`). At a terminal the summaries of `search` and `list`
@@ -199,9 +206,12 @@ words for people, not for one search engine:
   "Settings: Get".
 - **Spell out short forms once:** a name may say `repo` when its first sentence says "repository"; search then
   treats the two as one word for that manual.
-- **Add the words people use that the API's text lacks,** as a plain sentence at the end: the account a token
+- **Add the words people use that the API's text lacks,** as a plain sentence after the first: the account a token
   belongs to is "who am I, my user, the current user, me"; creating an issue is also "opening" one. A sentence, not
-  a list of keywords.
+  a list of keywords. Search counts its words more where a query has them in the same order ("who am I").
+- **Name the products in the manual's hint, with their capitals** (`Outlook email: messages, inbox`, `Search
+  OneDrive, SharePoint, Outlook mail`): a query that names a product ranks the tools of the manuals whose hints name
+  it first. Words that only describe go in lower case.
 - **Mark tools that only read:** HTTP `GET`, or `readOnlyHint` in an MCP server's tool annotations.
 - **Required inputs:** list in `required` only what a call can't do without, and give a default to the rest.
   `search` shows the required ones after the name (the URL's placeholders count too), so an agent that knows their
