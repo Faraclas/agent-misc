@@ -29,6 +29,9 @@ A standalone Rust generator that turns Microsoft's pinned OpenAPI v1.0 descripti
    disposable live fixtures start with `(untested)` and carry the `untested` tag; `DELETE` tools include `DELETE_NOTE`.
 4. **Tool names are stable interfaces.** Rename tools only intentionally and update `tests/search-checks.txt` and docs
    together.
+5. **HTTP behaves like utcp's.** `src/http.rs` uses `ureq` with `platform-verifier` (system CA store) and the rustls
+   crypto provider set explicitly (aws-lc-rs, post-quantum key exchange preferred), like the other generators and
+   utcp; keep them in step.
 
 ## Testing & Lockstep Updates
 

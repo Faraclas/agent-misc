@@ -43,6 +43,10 @@ fn with_headers<B>(
 pub fn ureq_transport() -> Transport {
     let tls = ureq::tls::TlsConfig::builder()
         .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+        // aws-lc-rs with X25519MLKEM768 first (rustls `prefer-post-quantum`).
+        .unversioned_rustls_crypto_provider(std::sync::Arc::new(
+            rustls::crypto::aws_lc_rs::default_provider(),
+        ))
         .build();
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .tls_config(tls)

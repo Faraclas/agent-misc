@@ -1,6 +1,6 @@
 [package]
 name = "ms-graph-manuals"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 license = "MIT"
 authors = ["Elias Faraclas"]
@@ -15,7 +15,13 @@ regex = "1.11"
 serde_json = { version = "1.0", features = ["preserve_order"] }
 serde_norway = "0.9"
 sha2 = "0.10"
-ureq = { version = "3.0", features = ["platform-verifier"] }
+# TLS: rustls with aws-lc-rs and post-quantum key exchange preferred, chosen explicitly in http.rs (like utcp),
+# not by ureq's feature defaults, which changed in 3.6.
+ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "platform-verifier", "gzip"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [dev-dependencies]
 tempfile = "3"

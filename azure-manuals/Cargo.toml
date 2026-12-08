@@ -1,6 +1,6 @@
 [package]
 name = "azure-manuals"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 license = "MIT"
 authors = ["Elias Faraclas"]
@@ -12,6 +12,9 @@ publish = false
 clap = { version = "4.5", features = ["derive"] }
 indexmap = "2.7"
 serde_json = { version = "1.0", features = ["preserve_order"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [dev-dependencies]
 tempfile = "3"
