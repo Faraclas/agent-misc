@@ -392,7 +392,16 @@ where
     let _ = out_tx.send(OutFrame::Json(bytes)).await;
     drop(out_tx);
     let written = writer_task.await;
-    reader_task.abort();
+    // Let the caller read the answer and hang up before this end closes: it may still be sending the end
+    // of an upload the request no longer needed (all its bytes had come), and closing first would break
+    // its pipe. The reader keeps draining what it sends; a caller that stays connected is let go after 2 s.
+    let mut reader_task = reader_task;
+    if tokio::time::timeout(std::time::Duration::from_secs(2), &mut reader_task)
+        .await
+        .is_err()
+    {
+        reader_task.abort();
+    }
     written??;
     Ok(())
 }
@@ -454,16 +463,25 @@ impl ClientFiles {
         write_frame(s, &StreamFrame::UploadReady { id, size })?;
         let mut left = size;
         let mut chunk = vec![0u8; 256 * 1024];
-        while left > 0 {
-            let want = (left as usize).min(chunk.len());
-            let n = match file.read(&mut chunk[..want]) {
-                Ok(0) | Err(_) => break, // the daemon sees a short upload and says so
-                Ok(n) => n,
-            };
-            write_data(s, id, &chunk[..n])?;
-            left -= n as u64;
+        let sent: Result<()> = (|| {
+            while left > 0 {
+                let want = (left as usize).min(chunk.len());
+                let n = match file.read(&mut chunk[..want]) {
+                    Ok(0) | Err(_) => break, // the daemon sees a short upload and says so
+                    Ok(n) => n,
+                };
+                write_data(s, id, &chunk[..n])?;
+                left -= n as u64;
+            }
+            write_data(s, id, &[])
+        })();
+        match sent {
+            // The daemon may have all the bytes its request announced, answered and closed before the
+            // last frames (the end-of-upload marker) arrive: its answer is waiting to be read, so read
+            // it. Without an answer, reading fails with the usual "the daemon closed" error.
+            Err(e) if is_closed_by_daemon(&e) => Ok(()),
+            other => other,
         }
-        write_data(s, id, &[])
     }
 
     fn start<S: Write>(
@@ -620,6 +638,16 @@ fn write_data<S: Write>(s: &mut S, id: u32, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// The daemon closed its end while the caller was still writing (a broken pipe, or a reset).
+fn is_closed_by_daemon(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<std::io::Error>().is_some_and(|io| {
+        matches!(
+            io.kind(),
+            std::io::ErrorKind::BrokenPipe | std::io::ErrorKind::ConnectionReset
+        )
+    })
+}
+
 fn read_u32<S: Read>(s: &mut S) -> Result<u32> {
     let mut buf = [0u8; 4];
     s.read_exact(&mut buf)?;
@@ -686,5 +714,123 @@ pub(crate) fn exchange<S: Read + Write>(
         }
         let resp: IpcResponse = serde_json::from_value(value)?;
         return Ok(files.resolve(resp));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn paths_in(root: &std::path::Path) -> UtcpPaths {
+        UtcpPaths {
+            config_dir: root.join("config"),
+            cache_dir: root.join("cache"),
+            state_dir: root.join("state"),
+            media_dir: root.join("media"),
+            config_file: root.join("config/.utcp_config.json"),
+            settings_file: root.join("config/settings.toml"),
+            env_file: root.join("config/.env"),
+            lock_file: root.join("config/.utcp.lock"),
+            manuals_dir: root.join("cache/manuals"),
+            search_index_file: root.join("search_index.bin"),
+            logging_sentinel: root.join("state/logging.enabled"),
+            activity_log_file: root.join("state/activity.jsonl"),
+            activity_log_bak: root.join("state/activity.jsonl.bak"),
+            socket_endpoint: root.join("utcp.sock").to_string_lossy().into_owned(),
+            daemon_pid_file: root.join("state/daemon.pid"),
+            separate_setup: true,
+        }
+    }
+
+    /// A daemon connection scripted in advance: reads come from `incoming`, and writes succeed until
+    /// `write_budget` bytes, then fail with a broken pipe, as when the daemon has closed its end.
+    struct Scripted {
+        incoming: std::io::Cursor<Vec<u8>>,
+        write_budget: usize,
+        written: usize,
+    }
+
+    impl Read for Scripted {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            std::io::Read::read(&mut self.incoming, buf)
+        }
+    }
+
+    impl Write for Scripted {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            if self.written + buf.len() > self.write_budget {
+                return Err(std::io::ErrorKind::BrokenPipe.into());
+            }
+            self.written += buf.len();
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn json_frame(out: &mut Vec<u8>, value: &impl Serialize) {
+        let bytes = serde_json::to_vec(value).unwrap();
+        out.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+        out.extend_from_slice(&bytes);
+    }
+
+    /// The daemon asks for an upload, has every byte its request announced, answers and closes before
+    /// the caller's end-of-upload marker arrives (seen on a busy CI runner): the caller still prints the
+    /// answer instead of failing with "Broken pipe". With no answer to read, it still fails.
+    #[test]
+    fn an_answer_sent_before_the_upload_ends_is_still_read() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let file = tmp.path().join("up.bin");
+        std::fs::write(&file, vec![7u8; 1000]).unwrap();
+        let mut incoming = Vec::new();
+        json_frame(
+            &mut incoming,
+            &StreamFrame::SendFile {
+                id: 1,
+                path: file.display().to_string(),
+                offset: None,
+                length: None,
+            },
+        );
+        let answer = IpcResponse::Ok {
+            data: IpcPayload::CallResult(json!({"len": 1000})),
+        };
+        json_frame(&mut incoming, &answer);
+        let request = b"{}";
+
+        // Room for the request, `UploadReady` and the bytes, not for the end-of-upload marker.
+        let ready = serde_json::to_vec(&StreamFrame::UploadReady { id: 1, size: 1000 }).unwrap();
+        let budget = 4 + request.len() + 4 + ready.len() + 8 + 1000;
+        let mut conn = Scripted {
+            incoming: std::io::Cursor::new(incoming.clone()),
+            write_budget: budget,
+            written: 0,
+        };
+        let mut files = ClientFiles::new(&paths_in(tmp.path()));
+        match exchange(&mut conn, request, &mut files).unwrap() {
+            IpcResponse::Ok {
+                data: IpcPayload::CallResult(v),
+            } => assert_eq!(v, json!({"len": 1000})),
+            other => panic!("unexpected answer: {other:?}"),
+        }
+
+        // The daemon closed without answering: reading fails, so the call does too.
+        let mut no_answer = Vec::new();
+        json_frame(
+            &mut no_answer,
+            &StreamFrame::SendFile {
+                id: 1,
+                path: file.display().to_string(),
+                offset: None,
+                length: None,
+            },
+        );
+        let mut conn = Scripted {
+            incoming: std::io::Cursor::new(no_answer),
+            write_budget: budget,
+            written: 0,
+        };
+        assert!(exchange(&mut conn, request, &mut files).is_err());
     }
 }
