@@ -1434,7 +1434,7 @@ EOF
 ## 3. Several Calls at Once
 
 `batch` runs them together. Each item has `tool` and `args`, and optionally `id`, `fields`, `where` and `out`; the
-exit status is 2 when any item failed:
+answer lists `{id, ok, result}` (`error` if failed), and the exit status is 2 when any item failed:
 
 ```sh
 utcp batch <<'EOF'
