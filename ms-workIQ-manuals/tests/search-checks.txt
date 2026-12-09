@@ -1,5 +1,8 @@
-# Natural agent queries for the Work IQ / M365 Copilot Chat manual (`workiq`).
+# Natural agent queries for the Work IQ / M365 Copilot manual (`workiq`).
 
-start work iq conversation session -> workiq.create_conversation
-ask work iq copilot grounded question about m365 documents -> workiq.chat
-summarize sharepoint document with work iq chat -> workiq.chat
+start copilot conversation session -> workiq.create_conversation
+ask copilot grounded question -> workiq.chat
+summarize my week with copilot -> workiq.chat
+retrieve grounded copilot passages for rag -> workiq.retrieve_context
+list copilot meeting ai insights -> workiq.list_meeting_ai_insights | workiq.get_meeting_ai_insight
+get copilot meeting recap and action items -> workiq.get_meeting_ai_insight | workiq.list_meeting_ai_insights

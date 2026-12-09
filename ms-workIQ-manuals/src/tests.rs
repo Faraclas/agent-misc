@@ -5,42 +5,97 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use crate::generate::{
-    self, EndpointTarget, COPILOT_CHAT_BASE_URL, HINT, MANUAL_NAME, WORKIQ_BASE_URL,
+    self, EndpointTarget, COPILOT_CHAT_BASE_URL, COPILOT_V1_BASE_URL, HINT, MANUAL_NAME,
+    WORKIQ_BASE_URL,
 };
 use crate::search_test;
 
 #[test]
 fn generates_workiq_and_copilot_chat_manuals() {
-    assert!(HINT.chars().count() <= 60);
+    assert!(
+        HINT.chars().count() <= 60,
+        "HINT is {} chars (must be <= 60)",
+        HINT.chars().count()
+    );
 
     let w = generate::generate(EndpointTarget::WorkIqRest);
-    let tools = w.manual["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 2);
+    let w_tools = w.manual["tools"].as_array().unwrap();
+    assert_eq!(w_tools.len(), 2);
+    assert_eq!(w.report["total_tools"], 2);
+    assert_eq!(w.report["live_verified_tools"], 0);
+    assert_eq!(w.report["untested_tools"], 2);
     assert_eq!(
-        tools[0]["tool_call_template"]["url"],
+        w_tools[0]["tool_call_template"]["url"],
         format!("{WORKIQ_BASE_URL}/conversations")
     );
     assert_eq!(
-        tools[1]["tool_call_template"]["url"],
+        w_tools[1]["tool_call_template"]["url"],
         format!("{WORKIQ_BASE_URL}/conversations/{{conversationId}}/chat")
     );
     assert_eq!(
-        tools[1]["inputs"]["required"],
+        w_tools[1]["inputs"]["required"],
         serde_json::json!(["conversationId", "message", "locationHint"])
     );
     assert!(
-        tools[1]["inputs"]["properties"]["contextualResources"]["properties"]["webContext"]
+        w_tools[1]["inputs"]["properties"]["contextualResources"]["properties"]["webContext"]
             .is_object()
     );
 
     let c = generate::generate(EndpointTarget::CopilotChatGraph);
+    let c_tools = c.manual["tools"].as_array().unwrap();
+    assert_eq!(c_tools.len(), 5);
+    assert_eq!(c.report["total_tools"], 5);
+    assert_eq!(c.report["live_verified_tools"], 3);
+    assert_eq!(c.report["untested_tools"], 2);
+
+    assert_eq!(c_tools[0]["name"], "retrieve_context");
     assert_eq!(
-        c.manual["tools"][0]["tool_call_template"]["url"],
-        format!("{COPILOT_CHAT_BASE_URL}/conversations")
+        c_tools[0]["tool_call_template"]["url"],
+        format!("{COPILOT_V1_BASE_URL}/retrieval")
+    );
+    assert!(!c_tools[0]["description"]
+        .as_str()
+        .unwrap()
+        .starts_with("(untested)"));
+
+    assert_eq!(c_tools[1]["name"], "list_meeting_ai_insights");
+    assert_eq!(
+        c_tools[1]["tool_call_template"]["url"],
+        format!(
+            "{COPILOT_V1_BASE_URL}/users/{{userId}}/onlineMeetings/{{onlineMeetingId}}/aiInsights"
+        )
     );
 
+    assert_eq!(c_tools[2]["name"], "get_meeting_ai_insight");
+    assert_eq!(
+        c_tools[2]["tool_call_template"]["url"],
+        format!(
+            "{COPILOT_V1_BASE_URL}/users/{{userId}}/onlineMeetings/{{onlineMeetingId}}/aiInsights/{{aiInsightId}}"
+        )
+    );
+
+    assert_eq!(c_tools[3]["name"], "create_conversation");
+    assert_eq!(
+        c_tools[3]["tool_call_template"]["url"],
+        format!("{COPILOT_CHAT_BASE_URL}/conversations")
+    );
+    assert!(c_tools[3]["description"]
+        .as_str()
+        .unwrap()
+        .starts_with("(untested)"));
+
+    assert_eq!(c_tools[4]["name"], "chat");
+    assert_eq!(
+        c_tools[4]["tool_call_template"]["url"],
+        format!("{COPILOT_CHAT_BASE_URL}/conversations/{{conversationId}}/chat")
+    );
+    assert!(c_tools[4]["description"]
+        .as_str()
+        .unwrap()
+        .starts_with("(untested)"));
+
     let cases = search_test::parse_cases(search_test::CASES).unwrap();
-    assert_eq!(cases.len(), 3);
+    assert_eq!(cases.len(), 6);
 }
 
 #[test]
@@ -58,7 +113,7 @@ fn stages_and_dry_runs_in_utcp_when_available() {
 
     let tmp = tempfile::tempdir().unwrap();
     let manual_file = tmp.path().join("workiq.utcp.json");
-    let gen = generate::generate(EndpointTarget::WorkIqRest);
+    let gen = generate::generate(EndpointTarget::CopilotChatGraph);
     fs::write(
         &manual_file,
         serde_json::to_string_pretty(&gen.manual).unwrap(),
@@ -86,24 +141,36 @@ fn stages_and_dry_runs_in_utcp_when_available() {
         .unwrap();
     assert!(st.success());
 
-    let dry = Command::new(&bin)
-        .env("UTCP_CONFIG_DIR", &cfg_dir)
-        .env("UTCP_CACHE_DIR", tmp.path().join("cache"))
-        .env("UTCP_STATE_DIR", tmp.path().join("state"))
-        .env("UTCP_SOCKET_PATH", tmp.path().join("utcp.sock"))
-        .args([
-            "--direct",
-            "call",
-            "--staged",
-            "--dry-run",
+    for (tool, args) in [
+        (
+            "workiq.retrieve_context",
+            r#"{"queryString":"LabVIEW","dataSource":"sharePoint","maximumNumberOfResults":2}"#,
+        ),
+        (
+            "workiq.list_meeting_ai_insights",
+            r#"{"userId":"00000000-0000-0000-0000-000000000000","onlineMeetingId":"meeting-1"}"#,
+        ),
+        (
+            "workiq.get_meeting_ai_insight",
+            r#"{"userId":"00000000-0000-0000-0000-000000000000","onlineMeetingId":"meeting-1","aiInsightId":"insight-1"}"#,
+        ),
+        (
             "workiq.chat",
             r#"{"conversationId":"conv-123","message":{"text":"Summarize Q4 plan"},"locationHint":{"timeZone":"America/Chicago"},"contextualResources":{"webContext":{"isWebEnabled":false}}}"#,
-        ])
-        .output()
-        .unwrap();
-    assert!(
-        dry.status.success(),
-        "dry-run failed: {}",
-        String::from_utf8_lossy(&dry.stderr)
-    );
+        ),
+    ] {
+        let dry = Command::new(&bin)
+            .env("UTCP_CONFIG_DIR", &cfg_dir)
+            .env("UTCP_CACHE_DIR", tmp.path().join("cache"))
+            .env("UTCP_STATE_DIR", tmp.path().join("state"))
+            .env("UTCP_SOCKET_PATH", tmp.path().join("utcp.sock"))
+            .args(["--direct", "call", "--staged", "--dry-run", tool, args])
+            .output()
+            .unwrap();
+        assert!(
+            dry.status.success(),
+            "dry-run failed for {tool}: {}",
+            String::from_utf8_lossy(&dry.stderr)
+        );
+    }
 }
