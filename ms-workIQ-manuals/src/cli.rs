@@ -66,19 +66,19 @@ struct GenerateArgs {
 }
 
 #[derive(Args)]
-struct SearchTestArgs {
+pub(crate) struct SearchTestArgs {
     /// Include staged manuals in `utcp search` and `utcp list`
     #[arg(long)]
-    staged: bool,
+    pub(crate) staged: bool,
     /// utcp binary to run [default: utcp on PATH]
     #[arg(long)]
-    utcp: Option<PathBuf>,
+    pub(crate) utcp: Option<PathBuf>,
     /// Maximum 1-based rank counted as PASS [default: 5]
     #[arg(long, default_value_t = 5)]
-    top: usize,
+    pub(crate) top: usize,
     /// Custom cases file [default: built-in tests/search-checks.txt]
     #[arg(long)]
-    cases: Option<PathBuf>,
+    pub(crate) cases: Option<PathBuf>,
 }
 
 fn env_dir(name: &str) -> Option<PathBuf> {
@@ -168,35 +168,38 @@ fn run_generate(args: GenerateArgs) -> Result<(), String> {
 }
 
 fn registered_tools_in_workiq(bin: &Path, staged: bool) -> BTreeSet<String> {
-    let mut cmd = vec!["list", MANUAL_NAME, "--json"];
-    if staged {
-        cmd.push("--staged");
-    }
-    let Ok(raw) = utcp::output(bin, &cmd) else {
-        return BTreeSet::new();
-    };
-    let Ok(val) = serde_json::from_slice::<Value>(&raw) else {
-        return BTreeSet::new();
-    };
+    // `search --staged` searches the active manual when `workiq` is not staged again: look in both.
     let mut out = BTreeSet::new();
-    for arr in [
-        val.as_array(),
-        val.get("tools").and_then(Value::as_array),
-        val.get("results").and_then(Value::as_array),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        for item in arr {
-            if let Some(name) = item
-                .get("name")
-                .and_then(Value::as_str)
-                .or_else(|| item.as_str())
-            {
-                if name.contains('.') {
-                    out.insert(name.to_string());
-                } else {
-                    out.insert(format!("{MANUAL_NAME}.{name}"));
+    let mut lists = vec![vec!["list", MANUAL_NAME, "--json"]];
+    if staged {
+        lists.push(vec!["list", MANUAL_NAME, "--json", "--staged"]);
+    }
+    for cmd in &lists {
+        let Ok(raw) = utcp::output(bin, cmd) else {
+            continue;
+        };
+        let Ok(val) = serde_json::from_slice::<Value>(&raw) else {
+            continue;
+        };
+        for arr in [
+            val.as_array(),
+            val.get("tools").and_then(Value::as_array),
+            val.get("results").and_then(Value::as_array),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            for item in arr {
+                if let Some(name) = item
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .or_else(|| item.as_str())
+                {
+                    if name.contains('.') {
+                        out.insert(name.to_string());
+                    } else {
+                        out.insert(format!("{MANUAL_NAME}.{name}"));
+                    }
                 }
             }
         }
@@ -204,7 +207,7 @@ fn registered_tools_in_workiq(bin: &Path, staged: bool) -> BTreeSet<String> {
     out
 }
 
-fn run_search_test(args: SearchTestArgs) -> Result<i32, String> {
+pub(crate) fn run_search_test(args: SearchTestArgs) -> Result<i32, String> {
     let bin = utcp_bin(args.utcp.as_deref());
     utcp::check_version(&bin)?;
     let text = match &args.cases {
@@ -213,29 +216,34 @@ fn run_search_test(args: SearchTestArgs) -> Result<i32, String> {
     };
     let cases = search_test::parse_cases(&text)?;
 
-    let mut list_cmd = vec!["list", "--json"];
+    // `search --staged` searches the active manuals with the staged ones (a staged manual replaces its
+    // active version), so the manuals a case may name are both lists' names: a manual that was not staged
+    // again is still searched.
+    let mut lists = vec![vec!["list", "--json"]];
     if args.staged {
-        list_cmd.push("--staged");
+        lists.push(vec!["list", "--staged", "--json"]);
     }
-    let list_raw = utcp::output(&bin, &list_cmd)?;
-    let list_val: Value =
-        serde_json::from_slice(&list_raw).map_err(|e| format!("utcp list --json: {e}"))?;
     let mut registered_manuals = BTreeSet::new();
-    for arr in [
-        list_val.as_array(),
-        list_val.get("manuals").and_then(Value::as_array),
-        list_val.get("staged").and_then(Value::as_array),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        for item in arr {
-            if let Some(name) = item
-                .get("name")
-                .and_then(Value::as_str)
-                .or_else(|| item.as_str())
-            {
-                registered_manuals.insert(name.to_string());
+    for list_cmd in &lists {
+        let list_raw = utcp::output(&bin, list_cmd)?;
+        let list_val: Value =
+            serde_json::from_slice(&list_raw).map_err(|e| format!("utcp list --json: {e}"))?;
+        for arr in [
+            list_val.as_array(),
+            list_val.get("manuals").and_then(Value::as_array),
+            list_val.get("staged").and_then(Value::as_array),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            for item in arr {
+                if let Some(name) = item
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .or_else(|| item.as_str())
+                {
+                    registered_manuals.insert(name.to_string());
+                }
             }
         }
     }

@@ -357,4 +357,30 @@ fn stages_searches_and_dry_runs_in_utcp_when_available() {
     .unwrap();
     let del_dry: Value = serde_json::from_slice(&del_raw).unwrap();
     assert_eq!(del_dry["method"], "DELETE");
+
+    // With the manuals active and none staged (another generator staged its own), `search-test --staged`
+    // still finds them: `search --staged` searches the active manuals too.
+    let other = tmp.path().join("other.utcp.json");
+    fs::write(
+        &other,
+        r#"{"manual_version":"1.0.0","utcp_version":"1.0.0","tools":[{"name":"ping","description":"Ping.","inputs":{"type":"object"},"outputs":{"type":"object"},"tool_call_template":{"call_template_type":"http","http_method":"GET","url":"https://example.com/ping"}}]}"#,
+    )
+    .unwrap();
+    let promoted = MANUALS.iter().map(|m| m.name).collect::<Vec<_>>();
+    run_utcp(&[["promote"].as_slice(), promoted.as_slice()].concat()).unwrap();
+    run_utcp(&["stage", "other", other.to_str().unwrap()]).unwrap();
+    let search_code = cli::run_search_test_with(
+        &SearchTestArgs {
+            staged: true,
+            utcp: Some(bin.clone()),
+            top: 5,
+            cases: None,
+        },
+        run_utcp,
+    )
+    .unwrap();
+    assert_eq!(
+        search_code, 0,
+        "search-test --staged missed the active manuals"
+    );
 }

@@ -492,3 +492,76 @@ fn stages_and_dry_runs_in_utcp_when_available() {
         String::from_utf8_lossy(&dry.stderr)
     );
 }
+
+/// A `utcp` for `--utcp` that runs `bin` in the isolated setup under `root` (direct mode).
+#[cfg(unix)]
+fn isolated_utcp(bin: &std::path::Path, root: &std::path::Path, cfg: &std::path::Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let script = root.join("utcp-isolated.sh");
+    fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\nexport UTCP_CONFIG_DIR='{}' UTCP_CACHE_DIR='{}' UTCP_STATE_DIR='{}' UTCP_SOCKET_PATH='{}'\nexec '{}' --direct \"$@\"\n",
+            cfg.display(),
+            root.join("cache").display(),
+            root.join("state").display(),
+            root.join("utcp.sock").display(),
+            bin.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    script
+}
+
+/// With the manuals active and none staged (another generator staged its own), `search-test --staged`
+/// still searches them (`search --staged` searches the active manuals too); and a run where no case names a
+/// registered manual is an error, not a pass.
+#[cfg(unix)]
+#[test]
+fn search_test_staged_finds_the_active_manuals() {
+    let Some(bin) = std::env::var_os("UTCP_BIN").map(PathBuf::from) else {
+        assert!(
+            std::env::var_os("REQUIRE_UTCP").is_none(),
+            "REQUIRE_UTCP=1 set, but UTCP_BIN is missing"
+        );
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let cfg_dir = tmp.path().join("cfg");
+    fs::create_dir_all(&cfg_dir).unwrap();
+    fs::write(cfg_dir.join(".env"), "MSGRAPH_TOKEN=dummy-test-token\n").unwrap();
+    let utcp = isolated_utcp(&bin, tmp.path(), &cfg_dir);
+    let cases = tmp.path().join("cases.txt");
+    fs::write(&cases, "my microsoft 365 profile -> msgraph_users.get_me\n").unwrap();
+    let args = |staged| crate::cli::SearchTestArgs {
+        staged,
+        utcp: Some(utcp.clone()),
+        top: 5,
+        cases: Some(cases.clone()),
+    };
+    assert!(
+        crate::cli::run_search_test(args(true)).is_err(),
+        "a run with no registered manual must fail"
+    );
+
+    let cfg = mini_config(false);
+    let gen = generate::generate(MINI_SPEC, &cfg, &mini_pins()).unwrap();
+    let run = |a: &[&str]| {
+        let st = Command::new(&utcp).args(a).status().unwrap();
+        assert!(st.success(), "utcp {a:?} failed");
+    };
+    for m in &cfg.manuals {
+        let path = tmp.path().join(format!("{}.utcp.json", m.name));
+        write_json(&path, &gen.manuals[m.name]).unwrap();
+        run(&["register", m.name, path.to_str().unwrap(), "--hint", m.hint]);
+    }
+    let other = tmp.path().join("other.utcp.json");
+    fs::write(&other, r#"{"manual_version":"1.0.0","utcp_version":"1.0.0","tools":[{"name":"ping","description":"Ping.","inputs":{"type":"object"},"outputs":{"type":"object"},"tool_call_template":{"call_template_type":"http","http_method":"GET","url":"https://example.com/ping"}}]}"#).unwrap();
+    run(&["stage", "other", other.to_str().unwrap()]);
+    assert_eq!(
+        crate::cli::run_search_test(args(true)).unwrap(),
+        0,
+        "search-test --staged missed the active manuals"
+    );
+}

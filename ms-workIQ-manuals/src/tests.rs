@@ -174,3 +174,68 @@ fn stages_and_dry_runs_in_utcp_when_available() {
         );
     }
 }
+
+/// A `utcp` for `--utcp` that runs `bin` in the isolated setup under `root` (direct mode).
+#[cfg(unix)]
+fn isolated_utcp(bin: &std::path::Path, root: &std::path::Path, cfg: &std::path::Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let script = root.join("utcp-isolated.sh");
+    fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\nexport UTCP_CONFIG_DIR='{}' UTCP_CACHE_DIR='{}' UTCP_STATE_DIR='{}' UTCP_SOCKET_PATH='{}'\nexec '{}' --direct \"$@\"\n",
+            cfg.display(),
+            root.join("cache").display(),
+            root.join("state").display(),
+            root.join("utcp.sock").display(),
+            bin.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    script
+}
+
+/// With `workiq` active and not staged (another generator staged its own), `search-test --staged` still
+/// searches it: `search --staged` searches the active manuals too.
+#[cfg(unix)]
+#[test]
+fn search_test_staged_finds_the_active_manual() {
+    let Some(bin) = std::env::var_os("UTCP_BIN").map(PathBuf::from) else {
+        assert!(
+            std::env::var_os("REQUIRE_UTCP").is_none(),
+            "REQUIRE_UTCP=1 set, but UTCP_BIN is missing"
+        );
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let cfg = tmp.path().join("cfg");
+    fs::create_dir_all(&cfg).unwrap();
+    fs::write(cfg.join(".env"), "WORKIQ_TOKEN=dummy-token\n").unwrap();
+    let utcp = isolated_utcp(&bin, tmp.path(), &cfg);
+    let manual = tmp.path().join("workiq.utcp.json");
+    let gen = crate::generate::generate(crate::generate::EndpointTarget::CopilotChatGraph);
+    fs::write(&manual, serde_json::to_string_pretty(&gen.manual).unwrap()).unwrap();
+    let other = tmp.path().join("other.utcp.json");
+    fs::write(&other, r#"{"manual_version":"1.0.0","utcp_version":"1.0.0","tools":[{"name":"ping","description":"Ping.","inputs":{"type":"object"},"outputs":{"type":"object"},"tool_call_template":{"call_template_type":"http","http_method":"GET","url":"https://example.com/ping"}}]}"#).unwrap();
+    let run = |args: &[&str]| {
+        let st = Command::new(&utcp).args(args).status().unwrap();
+        assert!(st.success(), "utcp {args:?} failed");
+    };
+    run(&[
+        "register",
+        MANUAL_NAME,
+        manual.to_str().unwrap(),
+        "--hint",
+        HINT,
+    ]);
+    run(&["stage", "other", other.to_str().unwrap()]);
+    let code = crate::cli::run_search_test(crate::cli::SearchTestArgs {
+        staged: true,
+        utcp: Some(utcp.clone()),
+        top: 5,
+        cases: None,
+    })
+    .unwrap();
+    assert_eq!(code, 0, "search-test --staged missed the active manual");
+}

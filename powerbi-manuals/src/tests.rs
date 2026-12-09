@@ -310,4 +310,14 @@ fn stages_searches_and_dry_runs_in_utcp_when_available() {
             assert_eq!(preview["response_type"], "file");
         }
     }
+
+    // With the manual active and none of it staged (another generator staged its own), `search-test --staged`
+    // still finds it: `search --staged` searches the active manuals too.
+    let other = tmp.path().join("other.utcp.json");
+    fs::write(&other, r#"{"manual_version":"1.0.0","utcp_version":"1.0.0","tools":[{"name":"ping","description":"Ping.","inputs":{"type":"object"},"outputs":{"type":"object"},"tool_call_template":{"call_template_type":"http","http_method":"GET","url":"https://example.com/ping"}}]}"#).unwrap();
+    run_isolated(&["promote", MANUAL_NAME]).expect("utcp promote failed");
+    run_isolated(&["stage", "other", other.to_str().unwrap()]).expect("utcp stage failed");
+    let failures = crate::cli::evaluate_search_cases(&cases, 5, true, run_isolated)
+        .expect("search-test evaluation failed");
+    assert_eq!(failures, 0, "search-test --staged missed the active manual");
 }

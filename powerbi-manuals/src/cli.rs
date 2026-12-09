@@ -173,29 +173,34 @@ pub fn evaluate_search_cases<F>(
 where
     F: FnMut(&[&str]) -> Result<Vec<u8>, String>,
 {
-    let mut list_cmd = vec!["list", "--json"];
+    // `search --staged` searches the active manuals with the staged ones (a staged manual replaces its
+    // active version), so the manuals a case may name are both lists' names: a manual that was not staged
+    // again is still searched.
+    let mut lists = vec![vec!["list", "--json"]];
     if staged {
-        list_cmd.push("--staged");
+        lists.push(vec!["list", "--staged", "--json"]);
     }
-    let list_raw = run_utcp(&list_cmd)?;
-    let list_val: Value =
-        serde_json::from_slice(&list_raw).map_err(|e| format!("utcp list --json: {e}"))?;
     let mut registered = BTreeSet::new();
-    for arr in [
-        list_val.as_array(),
-        list_val.get("manuals").and_then(Value::as_array),
-        list_val.get("staged").and_then(Value::as_array),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        for item in arr {
-            if let Some(name) = item
-                .get("name")
-                .and_then(Value::as_str)
-                .or_else(|| item.as_str())
-            {
-                registered.insert(name.to_string());
+    for list_cmd in &lists {
+        let list_raw = run_utcp(list_cmd)?;
+        let list_val: Value =
+            serde_json::from_slice(&list_raw).map_err(|e| format!("utcp list --json: {e}"))?;
+        for arr in [
+            list_val.as_array(),
+            list_val.get("manuals").and_then(Value::as_array),
+            list_val.get("staged").and_then(Value::as_array),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            for item in arr {
+                if let Some(name) = item
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .or_else(|| item.as_str())
+                {
+                    registered.insert(name.to_string());
+                }
             }
         }
     }

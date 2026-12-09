@@ -84,19 +84,19 @@ struct GenerateArgs {
 }
 
 #[derive(Args)]
-struct SearchTestArgs {
+pub(crate) struct SearchTestArgs {
     /// Include staged manuals in `utcp search` and `utcp list`
     #[arg(long)]
-    staged: bool,
+    pub(crate) staged: bool,
     /// utcp binary to run [default: utcp on PATH]
     #[arg(long)]
-    utcp: Option<PathBuf>,
+    pub(crate) utcp: Option<PathBuf>,
     /// Maximum 1-based rank counted as PASS [default: 5]
     #[arg(long, default_value_t = 5)]
-    top: usize,
+    pub(crate) top: usize,
     /// Custom cases file [default: built-in tests/search-checks.txt]
     #[arg(long)]
-    cases: Option<PathBuf>,
+    pub(crate) cases: Option<PathBuf>,
 }
 
 #[derive(Args)]
@@ -185,12 +185,12 @@ fn run_generate(args: GenerateArgs) -> Result<(), String> {
 }
 
 fn registered_manuals(bin: &Path, staged: bool) -> Result<BTreeSet<String>, String> {
-    let mut cmd = vec!["list", "--json"];
+    // `search --staged` searches the active manuals with the staged ones (a staged manual replaces its
+    // active version), so a case may name either list's manuals.
+    let mut lists = vec![vec!["list", "--json"]];
     if staged {
-        cmd.push("--staged");
+        lists.push(vec!["list", "--staged", "--json"]);
     }
-    let raw = utcp::output(bin, &cmd)?;
-    let v: Value = serde_json::from_slice(&raw).map_err(|e| format!("utcp list --json: {e}"))?;
     let mut set = BTreeSet::new();
     let collect = |arr: Option<&Vec<Value>>, set: &mut BTreeSet<String>| {
         if let Some(items) = arr {
@@ -205,9 +205,14 @@ fn registered_manuals(bin: &Path, staged: bool) -> Result<BTreeSet<String>, Stri
             }
         }
     };
-    collect(v.as_array(), &mut set);
-    collect(v.get("manuals").and_then(Value::as_array), &mut set);
-    collect(v.get("staged").and_then(Value::as_array), &mut set);
+    for cmd in &lists {
+        let raw = utcp::output(bin, cmd)?;
+        let v: Value =
+            serde_json::from_slice(&raw).map_err(|e| format!("utcp list --json: {e}"))?;
+        collect(v.as_array(), &mut set);
+        collect(v.get("manuals").and_then(Value::as_array), &mut set);
+        collect(v.get("staged").and_then(Value::as_array), &mut set);
+    }
     Ok(set)
 }
 
@@ -239,7 +244,7 @@ fn search_tools(
     Ok(names)
 }
 
-fn run_search_test(args: SearchTestArgs) -> Result<i32, String> {
+pub(crate) fn run_search_test(args: SearchTestArgs) -> Result<i32, String> {
     let bin = utcp_bin(args.utcp.as_deref());
     utcp::check_version(&bin)?;
     let text = match &args.cases {
@@ -301,6 +306,12 @@ fn run_search_test(args: SearchTestArgs) -> Result<i32, String> {
         totals.known,
         totals.failures
     );
+    if ran == 0 {
+        return Err(
+            "no search case names a registered manual: generate and stage (or register) the msgraph_* manuals first"
+                .into(),
+        );
+    }
     Ok(if totals.failures == 0 { 0 } else { 1 })
 }
 
