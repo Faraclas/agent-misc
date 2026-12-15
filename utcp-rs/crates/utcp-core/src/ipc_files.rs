@@ -420,6 +420,8 @@ pub struct ClientFiles {
     pub item_outs: HashMap<usize, OutTarget>,
     /// The call's tool, for naming a JSON answer saved into a folder.
     pub tool: String,
+    /// `--max-upload-override`: bypass `max_upload_mb` for this command (except `0`, which stays off).
+    pub max_upload_override: bool,
     sinks: HashMap<u32, DownloadSink>,
     complete: HashSet<u32>,
     failed: HashMap<u32, String>,
@@ -434,6 +436,7 @@ impl ClientFiles {
             call_out: None,
             item_outs: HashMap::new(),
             tool: "answer".into(),
+            max_upload_override: false,
             sinks: HashMap::new(),
             complete: HashSet::new(),
             failed: HashMap::new(),
@@ -443,7 +446,9 @@ impl ClientFiles {
 
     fn limits(&mut self) -> &Limits {
         let paths = &self.paths;
-        self.limits.get_or_insert_with(|| Limits::load(paths))
+        let override_limit = self.max_upload_override;
+        self.limits
+            .get_or_insert_with(|| Limits::load(paths).with_upload_override(override_limit))
     }
 
     fn send_file<S: Write>(&mut self, s: &mut S, id: u32, spec: UploadSpec) -> Result<()> {

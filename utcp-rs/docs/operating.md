@@ -528,7 +528,9 @@ it never opens your files.
   With `--out`, a JSON answer goes to that file; if the file can't be written, the answer prints instead, with a
   note, since the call itself succeeded and may have been a write.
 - **Limits.** `max_upload_mb` and `max_download_mb` (Settings, section 2). A refused transfer says it failed only
-  because of the limit, names the setting and the file, and keeps nothing. JSON answers are never limited.
+  because of the limit, names the setting and the file, and keeps nothing. JSON answers are never limited. Pass
+  `--max-upload-override` on `utcp call` or `utcp batch` to bypass `max_upload_mb` for that single command without
+  editing `settings.toml` (`max_upload_mb = 0` turns uploads off and cannot be overridden).
 - **Slow transfers.** A call fails only when the server sends nothing for 60 s (`did not answer for 60 s`, or `sent
   no data for 60 s in the middle of its answer`). A transfer that keeps moving can take as long as it needs.
 - In a manual, an HTTP tool's `tool_call_template` decides where the arguments go. Path parameters fill the URL,
@@ -805,7 +807,7 @@ example `npx -y @modelcontextprotocol/server-everything`) to see why.
    | `asks for approval before running ..., and utcp has no display` / `no dialog program` | The rule is `ask`, and the process that makes the call can't show a dialog (no `DISPLAY`/`WAYLAND_DISPLAY`, no zenity or kdialog). | Install zenity, or set a rule (`allow-once`, `deny`, `agent`) or `[ask] via = "command"` in `approvals.toml`. |
    | `--approve ... works only for tools whose approval rule is agent` | `--approve` was given for a tool the user wants to decide (`ask`) or a rule decides. Nothing was sent. | Call without `--approve`. |
    | `Left out  : tool 'x' left out: ...` (from `import-mcp` or `refresh`) | The server's definition of that tool breaks the MCP spec (an invalid `x-mcp-header`), so utcp can't call it correctly. | Tell the server's maintainers; the other tools work. |
-   | `upload refused` or `download stopped` ... `only because of this limit` | The file is larger than `max_upload_mb` or `max_download_mb`, or the setting is `0` (turned off). Nothing was sent or kept. | Agents: tell the user. The user raises the setting in `settings.toml`, or comments it out for no limit (section 2). |
+   | `upload refused` or `download stopped` ... `only because of this limit` | The file is larger than `max_upload_mb` or `max_download_mb`, or the setting is `0` (turned off). Nothing was sent or kept. | Agents: tell the user. For one large upload (when `max_upload_mb > 0`), pass `--max-upload-override`; or raise the setting in `settings.toml` / comment it out for no limit (section 2). |
    | `cannot upload <path>` | The file named in `{"file": ...}` does not exist, is not a file, or `offset`/`length` go past its end. | Fix the path (relative paths are relative to the caller's folder). |
    | `<host> did not answer for 60 s` or `sent no data for 60 s in the middle of its answer` | The connection stalled. | Try again later. A request that changes something may have been carried out; check first. |
    | `utcp daemon exited before listening` or `did not start listening within N seconds` | `utcp daemon start` failed. | Read the lines it quotes from `daemon.log`; `utcp daemon status` names the file. |

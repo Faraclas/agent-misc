@@ -260,6 +260,10 @@ enum Commands {
         /// Without it, a file answer goes to your Downloads folder and its path is printed.
         #[arg(long, short = 'o', value_name = "PATH")]
         out: Option<String>,
+        /// Allow uploading a file larger than `max_upload_mb` in `settings.toml` for this call
+        /// (does not override `max_upload_mb = 0`, which turns uploads off)
+        #[arg(long)]
+        max_upload_override: bool,
     },
     /// Execute multiple tool calls concurrently over a shared connection pool
     Batch {
@@ -292,6 +296,10 @@ enum Commands {
         /// Every item calls a staged manual (`utcp stage`)
         #[arg(long)]
         staged: bool,
+        /// Allow uploading files larger than `max_upload_mb` in `settings.toml` for this batch
+        /// (does not override `max_upload_mb = 0`, which turns uploads off)
+        #[arg(long)]
+        max_upload_override: bool,
     },
     /// Manage the optional `--user` machine-wide local IPC daemon
     Daemon {
@@ -1132,6 +1140,7 @@ fn run_cli() -> Result<()> {
             out,
             approve,
             approval_wait,
+            max_upload_override,
         } => {
             if let Some(wait) = approval_wait.as_deref() {
                 utcp_core::approvals::parse_wait(wait)?;
@@ -1188,6 +1197,7 @@ fn run_cli() -> Result<()> {
                 let mut files = ClientFiles::new(&paths);
                 files.call_out = out.clone();
                 files.tool = target.clone();
+                files.max_upload_override = max_upload_override;
                 if let Some(resp) = try_send_ipc_with_files(&paths, &req, &mut files)? {
                     return match resp {
                         IpcResponse::Ok {
@@ -1234,6 +1244,7 @@ fn run_cli() -> Result<()> {
                         },
                         staged,
                         out.as_ref(),
+                        max_upload_override,
                     )
                     .await;
                     remember_direct_approvals();
@@ -1283,6 +1294,7 @@ fn run_cli() -> Result<()> {
             compact,
             log,
             staged,
+            max_upload_override,
         } => {
             let mut items = parse_batch_items(stdin, file)?;
             if !fields.is_empty() {
@@ -1343,6 +1355,7 @@ fn run_cli() -> Result<()> {
                 };
                 let mut files = ClientFiles::new(&paths);
                 files.item_outs = item_outs;
+                files.max_upload_override = max_upload_override;
                 if let Some(resp) = try_send_ipc_with_files(&paths, &req, &mut files)? {
                     return match resp {
                         IpcResponse::Ok {
@@ -1367,7 +1380,7 @@ fn run_cli() -> Result<()> {
                 &rt,
                 utcp_core::call_context::with_caller(
                     &caller,
-                    batch_call_direct(&paths, items, concurrency, staged),
+                    batch_call_direct(&paths, items, concurrency, staged, max_upload_override),
                 ),
             )??;
             let env_for_redaction = if results.iter().all(|r| r.ok) {

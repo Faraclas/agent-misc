@@ -3733,11 +3733,71 @@ async fn files_are_uploaded_and_downloaded_by_the_calling_process() {
         );
         assert!(err.contains("only because of this limit"), "{label}: {err}");
         assert!(err.contains("max_upload_mb"), "{label}: {err}");
+        assert!(err.contains("--max-upload-override"), "{label}: {err}");
+        let r = call(
+            mode,
+            &[
+                "files.upload",
+                r#"{"body": {"file": "too_big.bin"}}"#,
+                "--max-upload-override",
+            ],
+        );
+        assert_eq!(r["len"], json!(2 * 1024 * 1024), "{label}: {r}");
+        // `max_upload_mb = 0` turns uploads off completely and cannot be overridden by the flag.
+        std::fs::write(root.join("config/settings.toml"), "max_upload_mb = 0\n").unwrap();
+        let err = call_err(
+            mode,
+            &[
+                "files.upload",
+                r#"{"body": {"file": "up.bin"}}"#,
+                "--max-upload-override",
+            ],
+        );
+        assert!(err.contains("uploads are turned off"), "{label}: {err}");
+        settings("");
         let err = call_err(
             mode,
             &["files.upload", r#"{"body": {"file": "missing.bin"}}"#],
         );
         assert!(err.contains("cannot upload"), "{label}: {err}");
+
+        // Batch `--max-upload-override` bypasses `max_upload_mb` for that batch too.
+        let big_batch = json!([
+            {"id": "big", "tool": "files.upload", "args": {"body": {"file": "too_big.bin"}}}
+        ])
+        .to_string();
+        let mut batch_args: Vec<&str> = mode.to_vec();
+        batch_args.extend(["batch", "--stdin", "--max-upload-override"]);
+        let batch_out = env
+            .cmd()
+            .current_dir(&root)
+            .args(&batch_args)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .and_then(|mut child| {
+                use std::io::Write;
+                child
+                    .stdin
+                    .take()
+                    .unwrap()
+                    .write_all(big_batch.as_bytes())?;
+                child.wait_with_output()
+            })
+            .unwrap();
+        assert!(
+            batch_out.status.success(),
+            "{label}: batch --max-upload-override failed: {}",
+            String::from_utf8_lossy(&batch_out.stderr)
+        );
+        let batch_json: Value = serde_json::from_slice(&batch_out.stdout).unwrap();
+        assert_eq!(batch_json[0]["ok"], json!(true), "{label}: {batch_json}");
+        assert_eq!(
+            batch_json[0]["result"]["len"],
+            json!(2 * 1024 * 1024),
+            "{label}: {batch_json}"
+        );
 
         // The download limit stops a file answer and keeps nothing; JSON answers are not limited.
         settings("max_download_mb = 0\n");

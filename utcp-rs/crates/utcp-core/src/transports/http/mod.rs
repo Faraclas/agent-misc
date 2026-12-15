@@ -227,6 +227,7 @@ impl ClientTransport for HttpClientTransport {
         }
 
         // Extract dynamic header_fields from remaining_args if declared
+        let mut dynamic_content_type = false;
         if let Some(header_fields) = &http_prov.header_fields {
             for field in header_fields {
                 if let Some(val) = remaining_args.remove(field) {
@@ -234,6 +235,9 @@ impl ClientTransport for HttpClientTransport {
                         Value::String(s) => s,
                         other => other.to_string(),
                     };
+                    if field.eq_ignore_ascii_case(header::CONTENT_TYPE.as_str()) {
+                        dynamic_content_type = true;
+                    }
                     request_builder = request_builder.header(field, header_val);
                 }
             }
@@ -249,10 +253,11 @@ impl ClientTransport for HttpClientTransport {
         if !parts.query.is_empty() {
             request_builder = request_builder.query(&parts.query);
         }
-        let sets_content_type = http_prov.headers.as_ref().is_some_and(|h| {
-            h.keys()
-                .any(|k| k.eq_ignore_ascii_case(header::CONTENT_TYPE.as_str()))
-        });
+        let sets_content_type = dynamic_content_type
+            || http_prov.headers.as_ref().is_some_and(|h| {
+                h.keys()
+                    .any(|k| k.eq_ignore_ascii_case(header::CONTENT_TYPE.as_str()))
+            });
         match parts.body {
             RequestBody::None => {}
             RequestBody::Json(value) => request_builder = request_builder.json(&value),
@@ -1322,6 +1327,56 @@ mod tests {
             panic!("expected JSON")
         };
         assert_eq!(v, json!({"body": "new content", "if-match": "\"etag-1\""}));
+    }
+
+    /// A dynamic `Content-Type` header argument on a file upload must not also append the default
+    /// `application/octet-stream` header.
+    #[tokio::test]
+    async fn an_upload_with_dynamic_content_type_sends_single_header() {
+        use crate::transfer::{Upload, UploadSpec};
+        struct OneFile;
+        #[async_trait]
+        impl CallerFiles for OneFile {
+            async fn open_upload(&self, _spec: &UploadSpec) -> Result<Upload> {
+                let chunk: std::io::Result<Bytes> = Ok(Bytes::from_static(b"video bytes"));
+                Ok(Upload {
+                    length: 11,
+                    stream: Box::pin(futures::stream::iter([chunk])),
+                })
+            }
+        }
+        let echo = |headers: axum::http::HeaderMap, body: axum::body::Bytes| async move {
+            let content_types: Vec<&str> = headers
+                .get_all("content-type")
+                .iter()
+                .filter_map(|v| v.to_str().ok())
+                .collect();
+            Json(json!({
+                "body": String::from_utf8_lossy(&body),
+                "content_types": content_types,
+            }))
+        };
+        let addr = serve(Router::new().route("/upload", axum::routing::patch(echo))).await;
+        let mut prov = provider_at(format!("http://{addr}/upload"));
+        prov.http_method = "PATCH".into();
+        prov.body_field = Some("body".into());
+        prov.body_type = Some("file".into());
+        prov.header_fields = Some(vec!["Content-Type".into()]);
+        let args = args(&[
+            ("Content-Type", json!("video/mp4")),
+            ("body", json!({"file": "clip.mp4"})),
+        ]);
+        let out = HttpClientTransport::new()
+            .call_tool_files("t.upload", args, &prov, &OneFile)
+            .await
+            .unwrap();
+        let CallOutput::Json(v) = out else {
+            panic!("expected JSON")
+        };
+        assert_eq!(
+            v,
+            json!({"body": "video bytes", "content_types": ["video/mp4"]})
+        );
     }
 
     /// A request without a body cannot carry an upload: the call fails instead of dropping the file.

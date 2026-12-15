@@ -63,5 +63,5 @@ answer lists `{id, ok, result}` (`error` if failed), and the exit status is 2 wh
 - **"Not signed in":** ask the user to run the `auth login` command the error names.
 - **The API said no:** the error has its status and answer. When rate-limited, wait as long as it says.
   `{{BIN_NAME}} log recent --failed` lists recent failures.
-- **A size limit** (`max_upload_mb`, `max_download_mb`): tell the user; don't change it unless asked.
+- **A size limit** (`max_upload_mb`/`max_download_mb`): ask before `--max-upload-override` or edits.
 - **Adding manuals, hints or secrets, or a stuck daemon or MCP server:** use the utcp-admin skill.

@@ -3876,6 +3876,7 @@ pub fn parse_where(filters: &[String]) -> Result<Vec<WhereCondition>> {
 /// Direct Mode single-tool execution: reads ONLY `manuals/<manual>.utcp.json` (and `.env` only when `${` is present).
 /// With `staged`, the staged copy in `manuals/staged/` instead. This process reads the files the tool
 /// uploads and saves the file it answers with (to `out`, else the downloads folder).
+#[allow(clippy::too_many_arguments)]
 pub async fn call_tool_direct(
     paths: &UtcpPaths,
     target: &str,
@@ -3884,6 +3885,7 @@ pub async fn call_tool_direct(
     shape: AnswerShape<'_>,
     staged: bool,
     out: Option<&crate::transfer::OutTarget>,
+    max_upload_override: bool,
 ) -> Result<Value> {
     let (manual_name, tool_name, manual) = if staged {
         let index = crate::staging::staged_index(paths)?;
@@ -3922,7 +3924,7 @@ pub async fn call_tool_direct(
 
     let protocols =
         CommunicationProtocolRegistry::with_shared_http_client(build_secure_http_client());
-    let limits = crate::transfer::Limits::load(paths);
+    let limits = crate::transfer::Limits::load(paths).with_upload_override(max_upload_override);
     let files = crate::transfer::LocalFiles {
         limits: limits.clone(),
     };
@@ -3948,6 +3950,7 @@ pub async fn batch_call_direct(
     items: Vec<BatchRequestItem>,
     concurrency: usize,
     staged: bool,
+    max_upload_override: bool,
 ) -> Result<Vec<BatchResultItem>> {
     let index = index_for(paths, staged)?;
     let env_map = if staged {
@@ -3957,7 +3960,7 @@ pub async fn batch_call_direct(
     };
     let protocols =
         CommunicationProtocolRegistry::with_shared_http_client(build_secure_http_client());
-    let limits = crate::transfer::Limits::load(paths);
+    let limits = crate::transfer::Limits::load(paths).with_upload_override(max_upload_override);
     let files = crate::transfer::LocalFiles {
         limits: limits.clone(),
     };

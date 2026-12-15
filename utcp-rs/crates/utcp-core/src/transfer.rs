@@ -371,6 +371,15 @@ impl Limits {
         }
     }
 
+    /// Bypass `max_upload_mb` for one command when `override_limit` is true.
+    /// `max_upload_mb = 0` (uploads turned off) remains a hard block.
+    pub fn with_upload_override(mut self, override_limit: bool) -> Self {
+        if override_limit && self.max_upload_mb != Some(0) {
+            self.max_upload_mb = None;
+        }
+        self
+    }
+
     pub fn check_upload(&self, path: &Path, length: u64) -> Result<()> {
         let file = self.settings_file.display();
         match self.max_upload_mb {
@@ -382,8 +391,8 @@ impl Limits {
             )),
             Some(mb) if length > mb * MB => Err(anyhow!(
                 "upload refused: {} is {} and the upload limit is {mb} MB, so it was not sent. It failed only \
-                 because of this limit. To allow it, raise max_upload_mb in {file}, or comment that line out \
-                 for no limit.",
+                 because of this limit. To allow this upload, repeat the call with --max-upload-override, or \
+                 raise max_upload_mb in {file} (comment that line out for no limit).",
                 path.display(),
                 human_size(length)
             )),
