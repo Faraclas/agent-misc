@@ -1,5 +1,5 @@
 {
-  "generator": "google-manuals 0.1.2",
+  "generator": "google-manuals 0.1.3",
   "reviewed": "2026-12-06",
   "read_only": false,
   "workspace": false,
@@ -8,8 +8,8 @@
     "https://www.googleapis.com/auth/gmail.compose",
     "https://www.googleapis.com/auth/gmail.modify",
     "https://www.googleapis.com/auth/gmail.settings.basic",
+    "https://www.googleapis.com/auth/drive",
     "https://www.googleapis.com/auth/drive.readonly",
-    "https://www.googleapis.com/auth/drive.file",
     "https://www.googleapis.com/auth/documents",
     "https://www.googleapis.com/auth/spreadsheets",
     "https://www.googleapis.com/auth/presentations",

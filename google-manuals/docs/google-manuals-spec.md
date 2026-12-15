@@ -31,6 +31,15 @@ notes (`design-google-manuals.md`, `google-workspace-research.md`, 2026-12-03 to
    - `--read-only`: tools without `annotations.readOnlyHint: true` are left out (listed in the report).
    - `info` says which server and google-manuals version; `_meta` (utcp's hash and fetch time) is dropped, so utcp
      computes its own when the manual is staged.
+   - **Large Drive uploads (targeted REST tools):** Google's Drive MCP server only accepts inline `textContent` or
+     `base64Content` in a single JSON-RPC call and has no resumable/streaming upload tool, so large binary files
+     (above ~20 MiB; utcp's daemon IPC frame limit is 32 MiB) cannot be uploaded through MCP. For `google_drive`
+     (when not `--read-only`), `generate` therefore adds two targeted Drive REST v3 streaming tools (`body_type: "file"`
+     with optional `Content-Type` header): `upload_file_content` (`POST /upload/drive/v3/files?uploadType=media`) and
+     `upload_file_revision_media` (`PATCH /upload/drive/v3/files/{fileId}?uploadType=media`, preserving the file id).
+     They reuse `${GOOGLE_WORKSPACE_TOKEN}` with the `drive` scope and stream directly from disk via utcp's file
+     transfer path (for files over `max_upload_mb`, pass `--max-upload-override` or raise `max_upload_mb` in
+     `settings.toml`).
 3. **Report** (`report.json`): per manual its server, protocol, hint, tool count, untested tools, tools left out by
    `--read-only`, and tools new or gone since the review (`google-tools.json`); the options; the profile's scopes.
 4. **Snippets:** `oauth.toml.snippet` (`generate::oauth_snippet`) and `approvals.toml.snippet`. google-manuals never
@@ -47,8 +56,10 @@ now; a tool added since the review is generated as `(untested)` and reported (`n
   (`gmail.readonly`; Gmail's full-access `https://mail.google.com/` as is).
 - `config::PRODUCTS` gives each product's sign-in scopes (`scopes`) and read-only ones (`read_scopes`), chosen as the
   smallest sets that cover every tool, matching Google's setup guide and the live tests: Gmail `readonly`,
-  `compose`, `modify`, `settings.basic` (`create_filter`); Drive `readonly` and `file` (writes reach files the app
-  created or opened); Docs, Sheets, Slides their own full scope; Calendar `calendarlist.readonly`,
+  `compose`, `modify`, `settings.basic` (`create_filter`); Drive `drive` and `drive.readonly` (`drive` is needed so
+  `upload_file_revision`, `update_file`, `share_file`, `trash_file` and comment tools can modify existing files not
+  created by this OAuth client—`drive.file` refuses browser-uploaded files; `drive.readonly` is kept because
+  `list_shared_drives` and `get_shared_drive_metadata` list only it); Docs, Sheets, Slides their own full scope; Calendar `calendarlist.readonly`,
   `events.freebusy`, `events`; Chat Google's six; Tasks `tasks`; People `contacts.readonly`, `userinfo.profile`.
   `--workspace` adds `directory.readonly`.
 - A test checks offline that every tool in `google-tools.json` is covered (read tools by the read-only set too);

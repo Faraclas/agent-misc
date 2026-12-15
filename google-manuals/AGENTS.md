@@ -36,8 +36,10 @@ sign-in and approval snippets. A standalone crate with its own `Cargo.toml` and 
 6. **HTTP behaves like utcp's** (`check`'s requests): `ureq` with `platform-verifier` and the rustls crypto provider
    set explicitly (aws-lc-rs, post-quantum key exchange preferred), like github-manuals, azdo-manuals and utcp.
 7. **utcp limits are not worked around here.** When utcp can't do what a server needs, the fix is a utcp-rs change.
-8. **No REST fallback.** Google's Workspace AI Tools Addendum requires agents to use the MCP servers (from
-   2027-02-01); don't add REST tools.
+8. **MCP first; targeted REST only for MCP gaps.** Google's Workspace AI Tools Addendum requires agents to use
+   the MCP servers (from 2027-02-01); do not add a general REST fallback. A targeted REST tool is allowed only
+   when Google's MCP server cannot perform the operation (such as streaming large binary Drive uploads that
+   cannot fit in inline base64 MCP calls), and the reason must be documented in the spec.
 9. **Personal data:** live checks print counts and keys, never mail, file or calendar contents.
 
 ## Testing

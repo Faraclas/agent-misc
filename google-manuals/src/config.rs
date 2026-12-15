@@ -45,7 +45,7 @@ pub const PRODUCTS: [Product; 9] = [
         name: "drive",
         manual: "google_drive",
         hint: "Google Drive: files, search, sharing, comments",
-        scopes: &["drive.readonly", "drive.file"],
+        scopes: &["drive", "drive.readonly"],
         read_scopes: &["drive.readonly"],
     },
     Product {
@@ -306,6 +306,19 @@ pub const NOTES: &[(&str, &str)] = &[
     (
         "google_drive.request_access",
         "Only for a file another account owns; Google emails the owner.",
+    ),
+    (
+        "google_drive.create_file",
+        "Takes inline textContent or base64Content in one MCP call; for large binary files (above ~20 MiB), use \
+         google_drive.upload_file_content (streams from disk via Drive REST uploadType=media), then update_file for \
+         title/parentId.",
+    ),
+    (
+        "google_drive.upload_file_revision",
+        "Blob files only (refuses Google Docs/Sheets/Slides). Updating existing files not created by this OAuth \
+         client needs the full drive scope (not drive.file). Takes inline textContent or base64Content in one MCP \
+         call; for large binary files (above ~20 MiB), use google_drive.upload_file_revision_media (streams from \
+         disk via Drive REST uploadType=media and preserves the file id).",
     ),
     (
         "google_drive.get_shared_drive_metadata",

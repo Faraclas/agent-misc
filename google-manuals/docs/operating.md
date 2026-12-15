@@ -70,6 +70,13 @@ revoked by you before then.
 - **Ids:** `create_label` returns the label's id as `labelId`. Comment ids for `add_comment_reply` and
   `resolve_comment_thread` come from `drive.read_file_content` with `includeComments`; no tool creates a comment.
 - **No tool deletes a Gmail filter or label**, or a comment: do that in Gmail or Drive.
+- **Large Drive uploads:** `google_drive.create_file` and `upload_file_revision` take inline `textContent` or
+  `base64Content` in a single MCP JSON-RPC call (~24 MiB binary cap in daemon mode). For large binary files (such as
+  videos), use `google_drive.upload_file_content` (new file) or `google_drive.upload_file_revision_media` (update an
+  existing file in place, preserving its file id) with `{"body": {"file": "<path>"}}`—these stream directly from disk
+  via Drive REST `uploadType=media` (pass `"Content-Type"` to preserve the MIME type). For files larger than 100 MB,
+  pass `--max-upload-override` on `utcp call` or raise `max_upload_mb` in `settings.toml`.
+  `upload_file_revision` also refuses Google Native files (Docs, Sheets, Slides).
 - **Errors:** a tool that reports an error makes `utcp call` exit with 1 and print Google's message, with Google's
   reason in parentheses when it gives one (`utcp` 0.4.0 and later).
 
@@ -116,5 +123,6 @@ google-manuals was reviewed is included, marked `(untested)`, and named in the o
 | `client_secret is missing` at sign-in | The profile has no `client_secret`, or its variable is unset. | Store `GOOGLE_WORKSPACE_CLIENT_SECRET`, or use `client_secret = "ask"`. |
 | `insufficient authentication scopes` | The sign-in lacks the tool's scope (Google's consent screen allows unticking some). | Sign in again and allow all; `create_filter` needs `gmail.settings.basic`. |
 | `restricted by DLP or grounding policies` (Calendar) | The range or page includes items another account owns. | See [Using the tools](#using-the-tools). |
+| `The caller does not have permission to upload a revision to the file` | The token has `drive.file` instead of `drive`, so it cannot modify existing files not created by this OAuth client. | Replace `drive.file` with `https://www.googleapis.com/auth/drive` in `oauth.toml` and run `utcp auth login GOOGLE_WORKSPACE_TOKEN`. |
 | `The caller does not have permission` / HTTP 403 | The product's API or MCP service is not enabled in the client's project. | Enable both (Google's setup guide lists them). |
 | `utcp call` exits with 3 | An approval question went to the agent (`"agent"` rule). | Answer with `--approve ALLOW_ONCE` or `DENY_ONCE`. |

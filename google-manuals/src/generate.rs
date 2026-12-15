@@ -149,6 +149,25 @@ pub fn manual(
         .filter(|name| !tools.iter().any(|t| t["name"] == name.as_str()))
         .cloned()
         .collect();
+    if product.name == "drive" {
+        for (name, tool) in drive_rest_upload_tools(&auth) {
+            if opts.read_only {
+                left_out.push(name.to_string());
+                continue;
+            }
+            let qualified = format!("{}.{name}", product.manual);
+            let mut t = tool;
+            if !TESTED.contains(&qualified.as_str()) {
+                let desc = t["description"].as_str().unwrap_or("").to_string();
+                t["description"] = Value::String(format!("(untested) {desc}"));
+                if let Some(tags) = t["tags"].as_array_mut() {
+                    tags.push(json!("untested"));
+                }
+                untested.push(name.to_string());
+            }
+            out.push(t);
+        }
+    }
     let protocol = out
         .first()
         .and_then(|t| t["provider"]["protocol"].as_str())
@@ -181,6 +200,107 @@ pub fn manual(
         "gone_since_review": gone,
     });
     Ok(Generated { manual, report })
+}
+
+/// Targeted Drive REST v3 streaming upload tools, added because Google's Drive MCP server only accepts inline
+/// `base64Content` in a single JSON-RPC call and cannot upload large binary files.
+fn drive_rest_upload_tools(auth: &str) -> Vec<(&'static str, Value)> {
+    let file_schema = json!({
+        "type": "object",
+        "description": "The local file to upload: {\"file\": \"<path>\"}. utcp streams its bytes directly without base64 or daemon IPC size limits. For files larger than max_upload_mb (default 100 MB), pass --max-upload-override or raise max_upload_mb in settings.toml.",
+        "properties": {
+            "file": {"type": "string", "description": "Path of the local file to upload."},
+            "offset": {"type": "integer", "description": "Optional byte offset to start reading from (default 0)."},
+            "length": {"type": "integer", "description": "Optional byte count to send (default: to end of file)."}
+        },
+        "required": ["file"]
+    });
+    let file_outputs = json!({
+        "type": "object",
+        "properties": {
+            "id": {"type": "string"},
+            "name": {"type": "string"},
+            "mimeType": {"type": "string"},
+            "kind": {"type": "string"}
+        }
+    });
+    let headers = json!({
+        "Authorization": auth
+    });
+    let create_template = json!({
+        "name": "google_drive",
+        "provider_type": "http",
+        "call_template_type": "http",
+        "http_method": "POST",
+        "url": "https://www.googleapis.com/upload/drive/v3/files?uploadType=media",
+        "body_field": "body",
+        "body_type": "file",
+        "header_fields": ["Content-Type"],
+        "headers": headers
+    });
+    let revision_template = json!({
+        "name": "google_drive",
+        "provider_type": "http",
+        "call_template_type": "http",
+        "http_method": "PATCH",
+        "url": "https://www.googleapis.com/upload/drive/v3/files/{fileId}?uploadType=media",
+        "body_field": "body",
+        "body_type": "file",
+        "header_fields": ["Content-Type"],
+        "headers": headers
+    });
+    let content_type_prop = json!({
+        "type": "string",
+        "description": "MIME type of the uploaded file (for example: video/mp4, application/pdf, text/markdown). Defaults to application/octet-stream when omitted."
+    });
+    vec![
+        (
+            "upload_file_content",
+            json!({
+                "name": "upload_file_content",
+                "description": "Stream a local file from disk to create a new Google Drive blob file (Drive REST v3 uploadType=media). Use this instead of create_file for large binary files (above ~20 MiB) that cannot fit in inline base64 MCP calls. Call google_drive.update_file afterwards to set title or parentId.",
+                "tags": ["http", "google", "drive"],
+                "annotations": {"readOnlyHint": false},
+                "inputs": {
+                    "type": "object",
+                    "properties": {
+                        "body": file_schema,
+                        "Content-Type": content_type_prop,
+                        "supportsAllDrives": {"type": "boolean", "description": "Whether the requesting application supports both My Drives and shared drives."},
+                        "fields": {"type": "string", "description": "Optional Drive fields selector (for example: id,name,mimeType,size)."}
+                    },
+                    "required": ["body"]
+                },
+                "outputs": file_outputs,
+                "provider": create_template,
+                "tool_call_template": create_template
+            }),
+        ),
+        (
+            "upload_file_revision_media",
+            json!({
+                "name": "upload_file_revision_media",
+                "description": "Stream a local file from disk to upload a new revision for an existing Google Drive blob file while preserving its file id (Drive REST v3 PATCH uploadType=media). Use this instead of upload_file_revision for large binary files (above ~20 MiB). Needs the full drive scope for existing files not created by this OAuth client.",
+                "tags": ["http", "google", "drive"],
+                "annotations": {"readOnlyHint": false},
+                "inputs": {
+                    "type": "object",
+                    "properties": {
+                        "fileId": {"type": "string", "description": "The existing Google Drive file ID to update in place."},
+                        "body": file_schema,
+                        "Content-Type": content_type_prop,
+                        "keepRevisionForever": {"type": "boolean", "description": "Whether to pin this revision so Drive does not purge it automatically."},
+                        "supportsAllDrives": {"type": "boolean", "description": "Whether the requesting application supports both My Drives and shared drives."},
+                        "fields": {"type": "string", "description": "Optional Drive fields selector (for example: id,name,mimeType,size,headRevisionId)."}
+                    },
+                    "required": ["fileId", "body"]
+                },
+                "outputs": file_outputs,
+                "provider": revision_template,
+                "tool_call_template": revision_template
+            }),
+        ),
+    ]
 }
 
 /// The scopes the sign-in profile asks for: those of the chosen products (read-only ones with `--read-only`), plus

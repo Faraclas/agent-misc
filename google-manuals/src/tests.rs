@@ -182,8 +182,10 @@ fn the_search_cases_name_real_tools() {
         for t in case.tools.iter().filter(|t| t.starts_with("google_")) {
             let (manual, tool) = t.split_once('.').unwrap();
             let p = PRODUCTS.iter().find(|p| p.manual == manual).unwrap();
+            let is_extra_drive_rest = p.name == "drive"
+                && matches!(tool, "upload_file_content" | "upload_file_revision_media");
             assert!(
-                reviewed.servers[p.name].contains_key(tool),
+                reviewed.servers[p.name].contains_key(tool) || is_extra_drive_rest,
                 "line {}: {t}",
                 case.line
             );
@@ -385,6 +387,69 @@ fn tools_new_or_gone_since_the_review_are_reported() {
     // An import without tools is an error that names the manual.
     let err = generate::manual(p, &json!({"tools": []}), &reviewed, &Options::all()).unwrap_err();
     assert!(err.0.starts_with("google_tasks: "), "{}", err.0);
+}
+
+#[test]
+fn drive_adds_targeted_rest_streaming_upload_tools_except_in_read_only_mode() {
+    let reviewed = Reviewed::built_in();
+    let p = product("drive").unwrap();
+    let sample_import = json!({
+        "tools": [{
+            "name": "get_file_metadata",
+            "description": "Read Drive file metadata.",
+            "annotations": {"readOnlyHint": true},
+            "inputs": {"type": "object", "properties": {"fileId": {"type": "string"}}, "required": ["fileId"]},
+            "outputs": {"type": "object"},
+            "provider": {"name": "google_drive", "provider_type": "mcp", "protocol": "2026-07-28", "url": "https://drivemcp.googleapis.com/mcp/v1"},
+            "tool_call_template": {"name": "google_drive", "call_template_type": "mcp", "protocol": "2026-07-28", "url": "https://drivemcp.googleapis.com/mcp/v1"}
+        }]
+    });
+
+    let full = generate::manual(p, &sample_import, &reviewed, &Options::all()).unwrap();
+    let tools = full.manual["tools"].as_array().unwrap();
+    let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "get_file_metadata",
+            "upload_file_content",
+            "upload_file_revision_media"
+        ]
+    );
+    let rev = &tools[2];
+    assert_eq!(rev["tool_call_template"]["call_template_type"], "http");
+    assert_eq!(rev["tool_call_template"]["http_method"], "PATCH");
+    assert_eq!(rev["tool_call_template"]["body_type"], "file");
+    assert_eq!(rev["tool_call_template"]["body_field"], "body");
+    assert_eq!(
+        rev["tool_call_template"]["headers"]["Authorization"],
+        "Bearer ${GOOGLE_WORKSPACE_TOKEN}"
+    );
+    assert!(rev["description"]
+        .as_str()
+        .unwrap()
+        .starts_with("(untested) "));
+
+    let ro = Options {
+        read_only: true,
+        ..Options::all()
+    };
+    let ro_gen = generate::manual(p, &sample_import, &reviewed, &ro).unwrap();
+    let ro_names: Vec<&str> = ro_gen.manual["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|t| t["name"].as_str())
+        .collect();
+    assert_eq!(ro_names, ["get_file_metadata"]);
+    let left_out: Vec<&str> = ro_gen.report["left_out_read_only"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert!(left_out.contains(&"upload_file_content"));
+    assert!(left_out.contains(&"upload_file_revision_media"));
 }
 
 // check

@@ -20,7 +20,8 @@ move email to trash -> google_gmail.trash_message | google_gmail.trash_thread
 search my drive -> google_drive.search_files
 recent drive files -> google_drive.list_recent_files
 read a file from google drive -> google_drive.read_file_content | google_drive.download_file_content
-upload a file to drive -> google_drive.create_file
+upload a file to drive -> google_drive.create_file | google_drive.upload_file_content
+upload a new file revision to drive -> google_drive.upload_file_revision | google_drive.upload_file_revision_media
 share a file -> google_drive.share_file
 who has access to a file -> google_drive.get_file_permissions
 reply to a comment -> google_drive.add_comment_reply

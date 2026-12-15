@@ -8,7 +8,7 @@ instead of loading nine MCP servers' tool lists into every conversation.
   (Google answers the tool list without a sign-in), then adds what google-manuals knows: the sign-in header, notes
   from live tests, `(untested)` marks, search wording. Nothing from Google is stored in this repository except the
   names, read/write flags and OAuth scopes of the tools it was reviewed against ([`google-tools.json`](./google-tools.json)).
-- **Output:** nine manuals, 93 tools (2026-12-06), a `report.json`, and two snippets to copy into utcp:
+- **Output:** nine manuals, 95 tools (93 from Google's MCP servers + 2 targeted Drive REST streaming upload tools), a `report.json`, and two snippets to copy into utcp:
   `oauth.toml.snippet` (the sign-in profile `GOOGLE_WORKSPACE_TOKEN` with the scopes the manuals need) and
   `approvals.toml.snippet` (who answers Google's approval questions). The manuals name no account.
 - **Requirements:** one static binary, no runtime; **utcp 0.4.0 or newer** (it speaks MCP 2026-07-28, answers
@@ -40,7 +40,7 @@ instead of loading nine MCP servers' tool lists into every conversation.
 | Manual | Tools | Server | Hint for `--hint` |
 | --- | --- | --- | --- |
 | `google_gmail` | 30 | `gmailmcp.googleapis.com` | Gmail: mail, threads, drafts, labels, filters |
-| `google_drive` | 18 | `drivemcp.googleapis.com` | Google Drive: files, search, sharing, comments |
+| `google_drive` | 20 | `drivemcp.googleapis.com` (+ 2 REST streaming upload tools) | Google Drive: files, search, sharing, comments |
 | `google_docs` | 2 | `docsmcp.googleapis.com` | Google Docs: read and edit documents |
 | `google_sheets` | 9 | `sheetsmcp.googleapis.com` | Google Sheets: spreadsheets, values, formulas |
 | `google_slides` | 4 | `slidesmcp.googleapis.com` | Google Slides: read and edit presentations |
@@ -49,11 +49,12 @@ instead of loading nine MCP servers' tool lists into every conversation.
 | `google_tasks` | 9 | `tasksmcp.googleapis.com` | Google Tasks: task lists and tasks |
 | `google_people` | 3 | `people.googleapis.com` | Google contacts and your profile |
 
-Tool names, inputs and descriptions are Google's. 90 of the 93 tools worked in a live test on a personal Google
-account (2026-12-05 to 07); the other three start their description with `(untested)` and carry the tag `untested`:
+Tool names, inputs and descriptions are Google's (plus 2 targeted Drive REST streaming upload tools for large files
+that cannot fit in inline base64 MCP calls). 90 of the 95 tools worked in a live test on a personal Google
+account (2026-12-05 to 07); the other five start their description with `(untested)` and carry the tag `untested`:
 `google_chat.send_message` (Google refuses it on a personal account: "cannot send messages in external spaces"),
-and `google_people.search_directory_people` and `google_drive.get_shared_drive_metadata`, which need a Google
-Workspace account (an organization's directory, shared drives). Where the live tests found something the
+`google_people.search_directory_people` and `google_drive.get_shared_drive_metadata` (Google Workspace accounts
+only), and `google_drive.upload_file_content` / `google_drive.upload_file_revision_media` (pending live test). Where the live tests found something the
 descriptions don't say (Calendar list reads that refuse, where a new label's id is), the description ends with a
 `Note (google-manuals, from live tests)`.
 
