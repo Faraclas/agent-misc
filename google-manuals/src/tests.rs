@@ -182,10 +182,21 @@ fn the_search_cases_name_real_tools() {
         for t in case.tools.iter().filter(|t| t.starts_with("google_")) {
             let (manual, tool) = t.split_once('.').unwrap();
             let p = PRODUCTS.iter().find(|p| p.manual == manual).unwrap();
-            let is_extra_drive_rest = p.name == "drive"
-                && matches!(tool, "upload_file_content" | "upload_file_revision_media");
+            let is_extra_rest = matches!(
+                (p.name, tool),
+                ("gmail", "get_attachment")
+                    | (
+                        "drive",
+                        "upload_file_content"
+                            | "upload_file_revision_media"
+                            | "download_file_media"
+                            | "export_file_media"
+                    )
+                    | ("people", "list_contacts" | "get_contact")
+                    | ("docs", "read_doc_tabs")
+            );
             assert!(
-                reviewed.servers[p.name].contains_key(tool) || is_extra_drive_rest,
+                reviewed.servers[p.name].contains_key(tool) || is_extra_rest,
                 "line {}: {t}",
                 case.line
             );
@@ -215,7 +226,12 @@ fn generated_manuals_match_the_expected_files() {
 fn every_tool_sends_the_sign_ins_token_and_keeps_its_protocol() {
     for (p, g) in generated(&Options::all()) {
         let tools = g.manual["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 3, "{}", p.manual);
+        let expected_len = match p.name {
+            "gmail" => 4,
+            "people" => 5,
+            _ => 3,
+        };
+        assert_eq!(tools.len(), expected_len, "{}", p.manual);
         for t in tools {
             for key in ["provider", "tool_call_template"] {
                 assert_eq!(
@@ -225,14 +241,18 @@ fn every_tool_sends_the_sign_ins_token_and_keeps_its_protocol() {
                     p.manual,
                     t["name"]
                 );
-                assert_eq!(t[key]["url"], tools::url(p));
             }
-            let want = if p.name == "people" {
-                "legacy"
-            } else {
-                "2026-07-28"
-            };
-            assert_eq!(t["provider"]["protocol"], want);
+            if t["provider"]["provider_type"] == "mcp" {
+                for key in ["provider", "tool_call_template"] {
+                    assert_eq!(t[key]["url"], tools::url(p));
+                }
+                let want = if p.name == "people" {
+                    "legacy"
+                } else {
+                    "2026-07-28"
+                };
+                assert_eq!(t["provider"]["protocol"], want);
+            }
         }
         assert_eq!(
             g.report["protocol"],
@@ -413,7 +433,9 @@ fn drive_adds_targeted_rest_streaming_upload_tools_except_in_read_only_mode() {
         [
             "get_file_metadata",
             "upload_file_content",
-            "upload_file_revision_media"
+            "upload_file_revision_media",
+            "download_file_media",
+            "export_file_media"
         ]
     );
     let rev = &tools[2];
@@ -441,7 +463,14 @@ fn drive_adds_targeted_rest_streaming_upload_tools_except_in_read_only_mode() {
         .iter()
         .filter_map(|t| t["name"].as_str())
         .collect();
-    assert_eq!(ro_names, ["get_file_metadata"]);
+    assert_eq!(
+        ro_names,
+        [
+            "get_file_metadata",
+            "download_file_media",
+            "export_file_media"
+        ]
+    );
     let left_out: Vec<&str> = ro_gen.report["left_out_read_only"]
         .as_array()
         .unwrap()

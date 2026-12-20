@@ -149,24 +149,22 @@ pub fn manual(
         .filter(|name| !tools.iter().any(|t| t["name"] == name.as_str()))
         .cloned()
         .collect();
-    if product.name == "drive" {
-        for (name, tool) in drive_rest_upload_tools(&auth) {
-            if opts.read_only {
-                left_out.push(name.to_string());
-                continue;
-            }
-            let qualified = format!("{}.{name}", product.manual);
-            let mut t = tool;
-            if !TESTED.contains(&qualified.as_str()) {
-                let desc = t["description"].as_str().unwrap_or("").to_string();
-                t["description"] = Value::String(format!("(untested) {desc}"));
-                if let Some(tags) = t["tags"].as_array_mut() {
-                    tags.push(json!("untested"));
-                }
-                untested.push(name.to_string());
-            }
-            out.push(t);
+    for (name, read_only_tool, tool) in targeted_rest_tools(product.name, &auth) {
+        if opts.read_only && !read_only_tool {
+            left_out.push(name.to_string());
+            continue;
         }
+        let qualified = format!("{}.{name}", product.manual);
+        let mut t = tool;
+        if !TESTED.contains(&qualified.as_str()) {
+            let desc = t["description"].as_str().unwrap_or("").to_string();
+            t["description"] = Value::String(format!("(untested) {desc}"));
+            if let Some(tags) = t["tags"].as_array_mut() {
+                tags.push(json!("untested"));
+            }
+            untested.push(name.to_string());
+        }
+        out.push(t);
     }
     let protocol = out
         .first()
@@ -202,9 +200,177 @@ pub fn manual(
     Ok(Generated { manual, report })
 }
 
-/// Targeted Drive REST v3 streaming upload tools, added because Google's Drive MCP server only accepts inline
-/// `base64Content` in a single JSON-RPC call and cannot upload large binary files.
-fn drive_rest_upload_tools(auth: &str) -> Vec<(&'static str, Value)> {
+/// Targeted Google REST tools for operations Google's Workspace MCP servers cannot perform (Rule 8).
+/// Each tuple is `(tool_name, is_read_only, tool_json)`.
+fn targeted_rest_tools(product: &str, auth: &str) -> Vec<(&'static str, bool, Value)> {
+    match product {
+        "gmail" => gmail_rest_tools(auth),
+        "drive" => drive_rest_tools(auth),
+        "people" => people_rest_tools(auth),
+        "docs" => docs_rest_tools(auth),
+        _ => Vec::new(),
+    }
+}
+
+/// Targeted Gmail REST v1 attachment fetch: Google's Gmail MCP server returns attachment metadata only and rejects
+/// RAW format on messages with attachments.
+fn gmail_rest_tools(auth: &str) -> Vec<(&'static str, bool, Value)> {
+    let headers = json!({"Authorization": auth});
+    let template = json!({
+        "name": "google_gmail",
+        "provider_type": "http",
+        "call_template_type": "http",
+        "http_method": "GET",
+        "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages/{messageId}/attachments/{id}",
+        "headers": headers
+    });
+    vec![(
+        "get_attachment",
+        true,
+        json!({
+            "name": "get_attachment",
+            "description": "Download a Gmail message attachment payload by messageId and attachment id (Gmail REST v1 users.messages.attachments.get). First call google_gmail.get_message to get each attachment's id and filename. Returns JSON {size, data} where data is urlsafe base64-encoded bytes.",
+            "tags": ["http", "google", "gmail"],
+            "annotations": {"readOnlyHint": true},
+            "inputs": {
+                "type": "object",
+                "properties": {
+                    "messageId": {"type": "string", "description": "Gmail message ID containing the attachment."},
+                    "id": {"type": "string", "description": "Attachment ID from google_gmail.get_message."}
+                },
+                "required": ["messageId", "id"]
+            },
+            "outputs": {
+                "type": "object",
+                "properties": {
+                    "size": {"type": "integer"},
+                    "data": {"type": "string", "description": "Base64url-encoded attachment bytes."}
+                }
+            },
+            "provider": template,
+            "tool_call_template": template
+        }),
+    )]
+}
+
+/// Targeted People REST v1 tools: Google's People MCP `search_contacts` requires a query, caps at 30 results, and
+/// returns only `{name, email}`, dropping phone numbers and extra email addresses.
+fn people_rest_tools(auth: &str) -> Vec<(&'static str, bool, Value)> {
+    let headers = json!({"Authorization": auth});
+    let list_template = json!({
+        "name": "google_people",
+        "provider_type": "http",
+        "call_template_type": "http",
+        "http_method": "GET",
+        "url": "https://people.googleapis.com/v1/people/me/connections",
+        "headers": headers
+    });
+    let get_template = json!({
+        "name": "google_people",
+        "provider_type": "http",
+        "call_template_type": "http",
+        "http_method": "GET",
+        "url": "https://people.googleapis.com/v1/{resourceName}",
+        "headers": headers
+    });
+    vec![
+        (
+            "list_contacts",
+            true,
+            json!({
+                "name": "list_contacts",
+                "description": "List Google Contacts with full requested fields including phone numbers, multiple email addresses, and organizations (People REST v1 people.connections.list). Use this instead of search_contacts when you need phone numbers, full contact listings, or more than 30 results.",
+                "tags": ["http", "google", "people"],
+                "annotations": {"readOnlyHint": true},
+                "inputs": {
+                    "type": "object",
+                    "properties": {
+                        "personFields": {"type": "string", "description": "Comma-separated fields to return (for example: names,emailAddresses,phoneNumbers,organizations)."},
+                        "pageSize": {"type": "integer", "description": "Number of contacts per page (1-1000, default 100)."},
+                        "pageToken": {"type": "string", "description": "Pagination token from a previous response's nextPageToken."},
+                        "sortOrder": {"type": "string", "description": "Optional sort order: LAST_MODIFIED_ASCENDING, LAST_MODIFIED_DESCENDING, FIRST_NAME_ASCENDING, or LAST_NAME_ASCENDING."}
+                    },
+                    "required": ["personFields"]
+                },
+                "outputs": {
+                    "type": "object",
+                    "properties": {
+                        "connections": {"type": "array"},
+                        "nextPageToken": {"type": "string"},
+                        "totalPeople": {"type": "integer"}
+                    }
+                },
+                "provider": list_template,
+                "tool_call_template": list_template
+            }),
+        ),
+        (
+            "get_contact",
+            true,
+            json!({
+                "name": "get_contact",
+                "description": "Read full details (phone numbers, all email addresses, organizations, addresses) for one Google Contact by resourceName such as people/c12345 (People REST v1 people.get).",
+                "tags": ["http", "google", "people"],
+                "annotations": {"readOnlyHint": true},
+                "inputs": {
+                    "type": "object",
+                    "properties": {
+                        "resourceName": {"type": "string", "description": "Contact resource name from list_contacts (for example: people/c1234567890)."},
+                        "personFields": {"type": "string", "description": "Comma-separated fields to return (for example: names,emailAddresses,phoneNumbers,organizations)."}
+                    },
+                    "required": ["resourceName", "personFields"]
+                },
+                "outputs": {"type": "object"},
+                "provider": get_template,
+                "tool_call_template": get_template
+            }),
+        ),
+    ]
+}
+
+/// Targeted Docs REST v1 multi-tab read: Google's Docs MCP `read_doc` does not expose `includeTabsContent=true`.
+fn docs_rest_tools(auth: &str) -> Vec<(&'static str, bool, Value)> {
+    let headers = json!({"Authorization": auth});
+    let template = json!({
+        "name": "google_docs",
+        "provider_type": "http",
+        "call_template_type": "http",
+        "http_method": "GET",
+        "url": "https://docs.googleapis.com/v1/documents/{documentId}?includeTabsContent=true",
+        "headers": headers
+    });
+    vec![(
+        "read_doc_tabs",
+        true,
+        json!({
+            "name": "read_doc_tabs",
+            "description": "Read a Google Doc with full multi-tab content (Docs REST v1 documents.get?includeTabsContent=true). Use this instead of read_doc when a document has multiple tabs and you need every tab's tabId and body.",
+            "tags": ["http", "google", "docs"],
+            "annotations": {"readOnlyHint": true},
+            "inputs": {
+                "type": "object",
+                "properties": {
+                    "documentId": {"type": "string", "description": "Google Docs document ID."}
+                },
+                "required": ["documentId"]
+            },
+            "outputs": {
+                "type": "object",
+                "properties": {
+                    "documentId": {"type": "string"},
+                    "title": {"type": "string"},
+                    "tabs": {"type": "array"}
+                }
+            },
+            "provider": template,
+            "tool_call_template": template
+        }),
+    )]
+}
+
+/// Targeted Drive REST v3 streaming upload, download, and export tools, added because Google's Drive MCP server only
+/// transfers inline `base64Content` in a single JSON-RPC call and cannot handle large binary files.
+fn drive_rest_tools(auth: &str) -> Vec<(&'static str, bool, Value)> {
     let file_schema = json!({
         "type": "object",
         "description": "The local file to upload: {\"file\": \"<path>\"}. utcp streams its bytes directly without base64 or daemon IPC size limits. For files larger than max_upload_mb (default 100 MB), pass --max-upload-override or raise max_upload_mb in settings.toml.",
@@ -249,6 +415,22 @@ fn drive_rest_upload_tools(auth: &str) -> Vec<(&'static str, Value)> {
         "header_fields": ["Content-Type"],
         "headers": headers
     });
+    let download_template = json!({
+        "name": "google_drive",
+        "provider_type": "http",
+        "call_template_type": "http",
+        "http_method": "GET",
+        "url": "https://www.googleapis.com/drive/v3/files/{fileId}?alt=media",
+        "headers": headers
+    });
+    let export_template = json!({
+        "name": "google_drive",
+        "provider_type": "http",
+        "call_template_type": "http",
+        "http_method": "GET",
+        "url": "https://www.googleapis.com/drive/v3/files/{fileId}/export",
+        "headers": headers
+    });
     let content_type_prop = json!({
         "type": "string",
         "description": "MIME type of the uploaded file (for example: video/mp4, application/pdf, text/markdown). Defaults to application/octet-stream when omitted."
@@ -256,6 +438,7 @@ fn drive_rest_upload_tools(auth: &str) -> Vec<(&'static str, Value)> {
     vec![
         (
             "upload_file_content",
+            false,
             json!({
                 "name": "upload_file_content",
                 "description": "Stream a local file from disk to create a new Google Drive blob file (Drive REST v3 uploadType=media). Use this instead of create_file for large binary files (above ~20 MiB) that cannot fit in inline base64 MCP calls. Call google_drive.update_file afterwards to set title or parentId.",
@@ -278,6 +461,7 @@ fn drive_rest_upload_tools(auth: &str) -> Vec<(&'static str, Value)> {
         ),
         (
             "upload_file_revision_media",
+            false,
             json!({
                 "name": "upload_file_revision_media",
                 "description": "Stream a local file from disk to upload a new revision for an existing Google Drive blob file while preserving its file id (Drive REST v3 PATCH uploadType=media). Use this instead of upload_file_revision for large binary files (above ~20 MiB). Needs the full drive scope for existing files not created by this OAuth client.",
@@ -298,6 +482,49 @@ fn drive_rest_upload_tools(auth: &str) -> Vec<(&'static str, Value)> {
                 "outputs": file_outputs,
                 "provider": revision_template,
                 "tool_call_template": revision_template
+            }),
+        ),
+        (
+            "download_file_media",
+            true,
+            json!({
+                "name": "download_file_media",
+                "description": "Stream a Google Drive binary blob file directly to disk using --out <path> (Drive REST v3 files.get?alt=media). Use this instead of download_file_content for large binary files (above ~20 MiB) that cannot fit in inline base64 MCP calls. For Google Docs/Sheets/Slides native files, use export_file_media instead.",
+                "tags": ["http", "google", "drive"],
+                "annotations": {"readOnlyHint": true},
+                "inputs": {
+                    "type": "object",
+                    "properties": {
+                        "fileId": {"type": "string", "description": "The Google Drive file ID to download."},
+                        "supportsAllDrives": {"type": "boolean", "description": "Whether the requesting application supports both My Drives and shared drives."},
+                        "acknowledgeAbuse": {"type": "boolean", "description": "Acknowledge risk of downloading a file flagged as potential malware/spam."}
+                    },
+                    "required": ["fileId"]
+                },
+                "outputs": {"type": "object"},
+                "provider": download_template,
+                "tool_call_template": download_template
+            }),
+        ),
+        (
+            "export_file_media",
+            true,
+            json!({
+                "name": "export_file_media",
+                "description": "Export a Google Workspace native file (Google Docs, Sheets, or Slides) to a target MIME type and stream directly to disk using --out <path> (Drive REST v3 files.export). Common mimeTypes: application/pdf, application/vnd.openxmlformats-officedocument.wordprocessingml.document, application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, text/csv, text/plain.",
+                "tags": ["http", "google", "drive"],
+                "annotations": {"readOnlyHint": true},
+                "inputs": {
+                    "type": "object",
+                    "properties": {
+                        "fileId": {"type": "string", "description": "The Google Drive file ID of the Docs/Sheets/Slides file to export."},
+                        "mimeType": {"type": "string", "description": "Target export MIME type (for example: application/pdf, text/csv)."}
+                    },
+                    "required": ["fileId", "mimeType"]
+                },
+                "outputs": {"type": "object"},
+                "provider": export_template,
+                "tool_call_template": export_template
             }),
         ),
     ]

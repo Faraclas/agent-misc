@@ -1,5 +1,5 @@
 {
-  "generator": "google-manuals 0.1.3",
+  "generator": "google-manuals 0.1.4",
   "reviewed": "2026-12-06",
   "read_only": false,
   "workspace": false,
@@ -31,8 +31,10 @@
       "url": "https://gmailmcp.googleapis.com/mcp/v1",
       "protocol": "2026-07-28",
       "hint": "Gmail: mail, threads, drafts, labels, filters",
-      "tools": 3,
-      "untested": [],
+      "tools": 4,
+      "untested": [
+        "get_attachment"
+      ],
       "left_out_read_only": [],
       "new_since_review": [],
       "gone_since_review": [
@@ -86,9 +88,11 @@
       "url": "https://people.googleapis.com/mcp/v1",
       "protocol": "legacy",
       "hint": "Google contacts and your profile",
-      "tools": 3,
+      "tools": 5,
       "untested": [
-        "search_directory_people"
+        "search_directory_people",
+        "list_contacts",
+        "get_contact"
       ],
       "left_out_read_only": [],
       "new_since_review": [],

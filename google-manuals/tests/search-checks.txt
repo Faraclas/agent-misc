@@ -15,11 +15,13 @@ gmail labels -> google_gmail.list_labels
 label an email -> google_gmail.label_message | google_gmail.label_thread | google_gmail.update_message_labels
 create a gmail filter -> google_gmail.create_filter
 move email to trash -> google_gmail.trash_message | google_gmail.trash_thread
+download a gmail attachment -> google_gmail.get_attachment
 
 # Drive
 search my drive -> google_drive.search_files
 recent drive files -> google_drive.list_recent_files
-read a file from google drive -> google_drive.read_file_content | google_drive.download_file_content
+read a file from google drive -> google_drive.read_file_content | google_drive.download_file_content | google_drive.download_file_media
+export a google doc to pdf -> google_drive.export_file_media
 upload a file to drive -> google_drive.create_file | google_drive.upload_file_content
 upload a new file revision to drive -> google_drive.upload_file_revision | google_drive.upload_file_revision_media
 share a file -> google_drive.share_file
@@ -27,7 +29,8 @@ who has access to a file -> google_drive.get_file_permissions
 reply to a comment -> google_drive.add_comment_reply
 
 # Docs, Sheets, Slides
-read a google doc -> google_docs.read_doc
+read a google doc -> google_docs.read_doc | google_docs.read_doc_tabs
+read tabs in a google doc -> google_docs.read_doc_tabs
 edit a google doc -> google_docs.update_doc
 read spreadsheet values -> google_sheets.get_values
 write cells in a spreadsheet -> google_sheets.update_values
@@ -54,4 +57,5 @@ complete a task -> google_tasks.complete_task
 
 # People
 my google profile -> google_people.get_user_profile
-find a contact -> google_people.search_contacts
+find a contact -> google_people.search_contacts | google_people.list_contacts
+list my google contacts -> google_people.list_contacts
