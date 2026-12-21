@@ -6,7 +6,7 @@ use reqwest::{header, Client};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use crate::auth::AuthConfig;
@@ -44,6 +44,7 @@ fn compact_error_body(body: &str) -> String {
 /// Transport for synchronous HTTP providers that expose JSON APIs.
 pub struct HttpClientTransport {
     pub client: Client,
+    http1_client: OnceLock<Client>,
     stall_timeout: Duration,
 }
 
@@ -63,8 +64,14 @@ impl HttpClientTransport {
     pub fn with_client(client: Client) -> Self {
         Self {
             client,
+            http1_client: OnceLock::new(),
             stall_timeout: STALL_TIMEOUT,
         }
+    }
+
+    fn http1_client(&self) -> &Client {
+        self.http1_client
+            .get_or_init(crate::security::build_secure_http1_client)
     }
 
     /// A different stall timeout (tests).
@@ -199,6 +206,55 @@ impl ClientTransport for HttpClientTransport {
             .downcast_ref::<HttpProvider>()
             .ok_or_else(|| anyhow!("Provider is not an HttpProvider"))?;
 
+        let method_upper = http_prov.http_method.to_uppercase();
+        let can_retry_http1 = matches!(method_upper.as_str(), "GET" | "HEAD");
+        let retry_args = if can_retry_http1 {
+            Some(args.clone())
+        } else {
+            None
+        };
+        match self
+            .call_tool_files_with_client(&self.client, tool_name, args, http_prov, files)
+            .await
+        {
+            Ok(out) => Ok(out),
+            Err(err) if can_retry_http1 && is_h2_data_frame_limit(&err) => {
+                self.call_tool_files_with_client(
+                    self.http1_client(),
+                    tool_name,
+                    retry_args.unwrap_or_default(),
+                    http_prov,
+                    files,
+                )
+                .await
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    async fn call_tool_stream(
+        &self,
+        _tool_name: &str,
+        _args: HashMap<String, Value>,
+        _prov: &dyn Provider,
+    ) -> Result<Box<dyn StreamResult>> {
+        Err(anyhow!("Streaming not supported by HttpClientTransport"))
+    }
+}
+
+fn is_h2_data_frame_limit(err: &anyhow::Error) -> bool {
+    format!("{err:#}").contains("too_many_data_frames")
+}
+
+impl HttpClientTransport {
+    async fn call_tool_files_with_client(
+        &self,
+        client: &Client,
+        tool_name: &str,
+        args: HashMap<String, Value>,
+        http_prov: &HttpProvider,
+        files: &dyn CallerFiles,
+    ) -> Result<CallOutput> {
         // Handle URL path parameters (e.g., {id} in URL) cleanly without JSON-quoting strings
         let mut remaining_args = args;
         let (url, consumed_keys) = crate::arguments::fill_url(&http_prov.url, &remaining_args);
@@ -210,12 +266,12 @@ impl ClientTransport for HttpClientTransport {
 
         let method_upper = http_prov.http_method.to_uppercase();
         let mut request_builder = match method_upper.as_str() {
-            "GET" => self.client.get(&url),
-            "POST" => self.client.post(&url),
-            "PUT" => self.client.put(&url),
-            "DELETE" => self.client.delete(&url),
-            "PATCH" => self.client.patch(&url),
-            "HEAD" => self.client.head(&url),
+            "GET" => client.get(&url),
+            "POST" => client.post(&url),
+            "PUT" => client.put(&url),
+            "DELETE" => client.delete(&url),
+            "PATCH" => client.patch(&url),
+            "HEAD" => client.head(&url),
             method => return Err(anyhow!("Unsupported HTTP method: {}", method)),
         };
 
@@ -383,15 +439,6 @@ impl ClientTransport for HttpClientTransport {
                 )))
             }
         }
-    }
-
-    async fn call_tool_stream(
-        &self,
-        _tool_name: &str,
-        _args: HashMap<String, Value>,
-        _prov: &dyn Provider,
-    ) -> Result<Box<dyn StreamResult>> {
-        Err(anyhow!("Streaming not supported by HttpClientTransport"))
     }
 }
 
@@ -1377,6 +1424,16 @@ mod tests {
             v,
             json!({"body": "video bytes", "content_types": ["video/mp4"]})
         );
+    }
+
+    #[test]
+    fn is_h2_data_frame_limit_matches_nested_error() {
+        let err = anyhow!("connection error detected: detected excessive load generating behavior (b\"too_many_data_frames\")")
+            .context("error decoding response body");
+        assert!(is_h2_data_frame_limit(&err));
+        assert!(!is_h2_data_frame_limit(&anyhow!(
+            "HTTP request failed with status 500"
+        )));
     }
 
     /// A request without a body cannot carry an upload: the call fails instead of dropping the file.

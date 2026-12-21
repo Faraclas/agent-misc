@@ -192,6 +192,21 @@ pub fn is_private_or_local_host(host: &str) -> bool {
 /// - Blocks redirects from public hosts to private/loopback/local hosts
 /// - Allows direct user-configured `localhost` / LAN / local hostnames (`nas`, `media-server`)
 pub fn build_secure_http_client() -> reqwest::Client {
+    http2_settings(base_secure_http_builder())
+        .build()
+        .expect("Failed to build secure rustls HTTP client")
+}
+
+/// Builds a matching HTTP/1.1-only secure client for retrying `GET`/`HEAD` requests when `h2` aborts a server's
+/// response stream with `too_many_data_frames`.
+pub fn build_secure_http1_client() -> reqwest::Client {
+    base_secure_http_builder()
+        .http1_only()
+        .build()
+        .expect("Failed to build secure rustls HTTP/1.1 client")
+}
+
+fn base_secure_http_builder() -> reqwest::ClientBuilder {
     let redirect_policy = reqwest::redirect::Policy::custom(|attempt| {
         if attempt.previous().len() >= 10 {
             return attempt.error("too many redirects");
@@ -219,7 +234,7 @@ pub fn build_secure_http_client() -> reqwest::Client {
     // stall timeout (`transports::http::STALL_TIMEOUT`), so large uploads and downloads can take as long
     // as they keep moving.
     tls_ready();
-    let builder = reqwest::Client::builder()
+    reqwest::Client::builder()
         .user_agent(concat!("utcp-rs/", env!("CARGO_PKG_VERSION")))
         .redirect(redirect_policy)
         .timeout(std::time::Duration::from_secs(60))
@@ -227,10 +242,7 @@ pub fn build_secure_http_client() -> reqwest::Client {
         .pool_max_idle_per_host(100)
         .pool_idle_timeout(Some(std::time::Duration::from_secs(90)))
         .tcp_keepalive(Some(std::time::Duration::from_secs(30)))
-        .gzip(true);
-    http2_settings(builder)
-        .build()
-        .expect("Failed to build secure rustls HTTP client")
+        .gzip(true)
 }
 
 /// Installs utcp's TLS crypto, aws-lc-rs with post-quantum key exchange preferred, as rustls' process default.
