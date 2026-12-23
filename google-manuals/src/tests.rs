@@ -194,6 +194,13 @@ fn the_search_cases_name_real_tools() {
                     )
                     | ("people", "list_contacts" | "get_contact")
                     | ("docs", "read_doc_tabs")
+                    | (
+                        "calendar",
+                        "list_events_rest"
+                            | "get_event_rest"
+                            | "create_event_rest"
+                            | "patch_event_rest"
+                    )
             );
             assert!(
                 reviewed.servers[p.name].contains_key(tool) || is_extra_rest,
@@ -479,6 +486,57 @@ fn drive_adds_targeted_rest_streaming_upload_tools_except_in_read_only_mode() {
         .collect();
     assert!(left_out.contains(&"upload_file_content"));
     assert!(left_out.contains(&"upload_file_revision_media"));
+}
+
+#[test]
+fn calendar_adds_targeted_rest_tools_and_omits_writes_in_read_only_mode() {
+    let reviewed = Reviewed::built_in();
+    let p = product("calendar").unwrap();
+    let sample_import = json!({
+        "tools": [{
+            "name": "list_calendars",
+            "description": "List calendars.",
+            "annotations": {"readOnlyHint": true},
+            "inputs": {"type": "object", "properties": {}},
+            "outputs": {"type": "object"},
+            "provider": {"name": "google_calendar", "provider_type": "mcp", "protocol": "2026-07-28", "url": "https://calendarmcp.googleapis.com/mcp/v1"},
+            "tool_call_template": {"name": "google_calendar", "call_template_type": "mcp", "protocol": "2026-07-28", "url": "https://calendarmcp.googleapis.com/mcp/v1"}
+        }]
+    });
+
+    let full = generate::manual(p, &sample_import, &reviewed, &Options::all()).unwrap();
+    let names: Vec<&str> = full.manual["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|t| t["name"].as_str())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "list_calendars",
+            "list_events_rest",
+            "get_event_rest",
+            "create_event_rest",
+            "patch_event_rest"
+        ]
+    );
+
+    let ro = Options {
+        read_only: true,
+        ..Options::all()
+    };
+    let ro_gen = generate::manual(p, &sample_import, &reviewed, &ro).unwrap();
+    let ro_names: Vec<&str> = ro_gen.manual["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|t| t["name"].as_str())
+        .collect();
+    assert_eq!(
+        ro_names,
+        ["list_calendars", "list_events_rest", "get_event_rest"]
+    );
 }
 
 // check

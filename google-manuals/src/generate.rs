@@ -208,8 +208,175 @@ fn targeted_rest_tools(product: &str, auth: &str) -> Vec<(&'static str, bool, Va
         "drive" => drive_rest_tools(auth),
         "people" => people_rest_tools(auth),
         "docs" => docs_rest_tools(auth),
+        "calendar" => calendar_rest_tools(auth),
         _ => Vec::new(),
     }
+}
+
+/// Targeted Google Calendar REST v3 tools: Google's Calendar MCP server omits `extendedProperties`
+/// (`private`/`shared`), `privateExtendedProperty` filtering, and writable `eventLabelId` / `eventLabelVersion`.
+fn calendar_rest_tools(auth: &str) -> Vec<(&'static str, bool, Value)> {
+    let headers = json!({"Authorization": auth});
+    let list_template = json!({
+        "name": "google_calendar",
+        "provider_type": "http",
+        "call_template_type": "http",
+        "http_method": "GET",
+        "url": "https://www.googleapis.com/calendar/v3/calendars/{calendarId}/events",
+        "headers": headers
+    });
+    let get_template = json!({
+        "name": "google_calendar",
+        "provider_type": "http",
+        "call_template_type": "http",
+        "http_method": "GET",
+        "url": "https://www.googleapis.com/calendar/v3/calendars/{calendarId}/events/{eventId}",
+        "headers": headers
+    });
+    let create_template = json!({
+        "name": "google_calendar",
+        "provider_type": "http",
+        "call_template_type": "http",
+        "http_method": "POST",
+        "url": "https://www.googleapis.com/calendar/v3/calendars/{calendarId}/events",
+        "body_field": "body",
+        "headers": headers
+    });
+    let patch_template = json!({
+        "name": "google_calendar",
+        "provider_type": "http",
+        "call_template_type": "http",
+        "http_method": "PATCH",
+        "url": "https://www.googleapis.com/calendar/v3/calendars/{calendarId}/events/{eventId}",
+        "body_field": "body",
+        "headers": headers
+    });
+    let event_body_schema = json!({
+        "type": "object",
+        "description": "Google Calendar REST v3 Event resource JSON (supports summary, description, location, start, end, colorId, eventLabelId, extendedProperties: {private: {...}, shared: {...}}, recurrence, attendees, reminders)."
+    });
+    let event_label_version_prop = json!({
+        "type": "integer",
+        "description": "Set to 1 to read or write custom event labels (eventLabelId) on Calendar REST v3."
+    });
+    let send_updates_prop = json!({
+        "type": "string",
+        "description": "Whether to send notifications about the event change: all, externalOnly, or none."
+    });
+    vec![
+        (
+            "list_events_rest",
+            true,
+            json!({
+                "name": "list_events_rest",
+                "description": "List Google Calendar events via Calendar REST v3 with extendedProperties support and privateExtendedProperty / sharedExtendedProperty filtering (key=value). Use this instead of list_events when syncing feeds by source UID or reading extendedProperties / eventLabelId.",
+                "tags": ["http", "google", "calendar"],
+                "annotations": {"readOnlyHint": true},
+                "inputs": {
+                    "type": "object",
+                    "properties": {
+                        "calendarId": {"type": "string", "description": "Calendar ID (use 'primary' for the primary calendar, or an ID from list_calendars)."},
+                        "privateExtendedProperty": {"type": "string", "description": "Filter by private extended property formatted as key=value (for example: sourceUid=feed-123)."},
+                        "sharedExtendedProperty": {"type": "string", "description": "Filter by shared extended property formatted as key=value."},
+                        "timeMin": {"type": "string", "description": "Lower bound (RFC3339 timestamp) for an event's end time."},
+                        "timeMax": {"type": "string", "description": "Upper bound (RFC3339 timestamp) for an event's start time."},
+                        "q": {"type": "string", "description": "Free-text search terms."},
+                        "singleEvents": {"type": "boolean", "description": "Whether to expand recurring events into instances."},
+                        "orderBy": {"type": "string", "description": "Order of events returned: startTime (requires singleEvents=true) or updated."},
+                        "maxResults": {"type": "integer", "description": "Maximum number of events returned on one page (up to 2500)."},
+                        "pageToken": {"type": "string", "description": "Token specifying which result page to return."},
+                        "showDeleted": {"type": "boolean", "description": "Whether to include deleted/cancelled events."},
+                        "eventLabelVersion": event_label_version_prop,
+                        "fields": {"type": "string", "description": "Optional Google API fields selector."}
+                    },
+                    "required": ["calendarId"]
+                },
+                "outputs": {
+                    "type": "object",
+                    "properties": {
+                        "items": {"type": "array"},
+                        "nextPageToken": {"type": "string"}
+                    }
+                },
+                "provider": list_template,
+                "tool_call_template": list_template
+            }),
+        ),
+        (
+            "get_event_rest",
+            true,
+            json!({
+                "name": "get_event_rest",
+                "description": "Get one Google Calendar event via Calendar REST v3, returning full extendedProperties (private and shared) and eventLabelId (pass eventLabelVersion=1 for custom event labels).",
+                "tags": ["http", "google", "calendar"],
+                "annotations": {"readOnlyHint": true},
+                "inputs": {
+                    "type": "object",
+                    "properties": {
+                        "calendarId": {"type": "string", "description": "Calendar ID ('primary' or an ID from list_calendars)."},
+                        "eventId": {"type": "string", "description": "Event ID."},
+                        "eventLabelVersion": event_label_version_prop,
+                        "fields": {"type": "string", "description": "Optional Google API fields selector."}
+                    },
+                    "required": ["calendarId", "eventId"]
+                },
+                "outputs": {"type": "object"},
+                "provider": get_template,
+                "tool_call_template": get_template
+            }),
+        ),
+        (
+            "create_event_rest",
+            false,
+            json!({
+                "name": "create_event_rest",
+                "description": "Create a Google Calendar event via Calendar REST v3 with extendedProperties.private / shared, eventLabelId (pass eventLabelVersion=1), and colorId. Use this instead of create_event when setting extendedProperties or custom event labels.",
+                "tags": ["http", "google", "calendar"],
+                "annotations": {"readOnlyHint": false},
+                "inputs": {
+                    "type": "object",
+                    "properties": {
+                        "calendarId": {"type": "string", "description": "Calendar ID ('primary' or an ID from list_calendars)."},
+                        "body": event_body_schema,
+                        "eventLabelVersion": event_label_version_prop,
+                        "sendUpdates": send_updates_prop,
+                        "conferenceDataVersion": {"type": "integer", "description": "Set to 1 to support conferenceData creation."},
+                        "fields": {"type": "string", "description": "Optional Google API fields selector."}
+                    },
+                    "required": ["calendarId", "body"]
+                },
+                "outputs": {"type": "object"},
+                "provider": create_template,
+                "tool_call_template": create_template
+            }),
+        ),
+        (
+            "patch_event_rest",
+            false,
+            json!({
+                "name": "patch_event_rest",
+                "description": "Patch a Google Calendar event via Calendar REST v3 (events.patch). Supports setting extendedProperties.private / shared (natively merging keys and preserving unrelated properties unless explicitly set to null), eventLabelId (pass eventLabelVersion=1), and colorId.",
+                "tags": ["http", "google", "calendar"],
+                "annotations": {"readOnlyHint": false},
+                "inputs": {
+                    "type": "object",
+                    "properties": {
+                        "calendarId": {"type": "string", "description": "Calendar ID ('primary' or an ID from list_calendars)."},
+                        "eventId": {"type": "string", "description": "Event ID to patch."},
+                        "body": event_body_schema,
+                        "eventLabelVersion": event_label_version_prop,
+                        "sendUpdates": send_updates_prop,
+                        "conferenceDataVersion": {"type": "integer", "description": "Set to 1 to support conferenceData updates."},
+                        "fields": {"type": "string", "description": "Optional Google API fields selector."}
+                    },
+                    "required": ["calendarId", "eventId", "body"]
+                },
+                "outputs": {"type": "object"},
+                "provider": patch_template,
+                "tool_call_template": patch_template
+            }),
+        ),
+    ]
 }
 
 /// Targeted Gmail REST v1 attachment fetch: Google's Gmail MCP server returns attachment metadata only and rejects

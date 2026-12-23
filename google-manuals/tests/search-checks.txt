@@ -38,12 +38,14 @@ append rows to a sheet -> google_sheets.append_values
 read a presentation -> google_slides.read_presentation
 
 # Calendar
-my calendar events -> google_calendar.list_events | google_calendar.search_events
+my calendar events -> google_calendar.list_events | google_calendar.search_events | google_calendar.list_events_rest | msgraph_calendar.list_calendar_view | msgraph_calendar.list_events
 create a calendar event -> google_calendar.create_event
 schedule a meeting -> google_calendar.create_event | google_calendar.suggest_time
 find a free time slot -> google_calendar.suggest_time
 accept a meeting invitation -> google_calendar.respond_to_event | msgraph_calendar.accept_event
 my calendars -> google_calendar.list_calendars
+filter calendar events by extended property -> google_calendar.list_events_rest
+patch calendar event extended properties -> google_calendar.patch_event_rest
 
 # Chat
 google chat messages -> google_chat.list_messages | google_chat.search_messages
